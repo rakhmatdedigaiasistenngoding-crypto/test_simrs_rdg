@@ -1,0 +1,6 @@
+local_api.php
+data/local_*.json
+.env
+*.bak
+.DS_Store
+Thumbs.db
