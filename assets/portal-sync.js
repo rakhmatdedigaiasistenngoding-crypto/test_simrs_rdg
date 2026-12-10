@@ -27,13 +27,48 @@
         }
     }
 
+    function normalizeIdentityPart(s) {
+        return String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    }
+
+    function computeParticipantUid(name, unit) {
+        const n = normalizeIdentityPart(name);
+        const u = normalizeIdentityPart(unit);
+        if (!n && !u) return getOrCreateClientUid();
+        const combined = n + '|' + u;
+        let h1 = 0x811c9dc5;
+        let h2 = 0x9e3779b9;
+        for (let i = 0; i < combined.length; i++) {
+            const c = combined.charCodeAt(i);
+            h1 ^= c;
+            h1 = Math.imul(h1, 0x01000193) >>> 0;
+            h2 ^= (c + ((i + 1) * 31));
+            h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+        }
+        return 'PID_' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+    }
+
+    function isSameParticipant(ann, participant) {
+        if (!ann || !participant) return false;
+        const aUid = String(ann.client_uid || '').trim();
+        const pUid = String(participant.client_uid || '').trim();
+        if (aUid && pUid && aUid === pUid) return true;
+        const an = normalizeIdentityPart(ann.participant_name);
+        const au = normalizeIdentityPart(ann.participant_unit);
+        const pn = normalizeIdentityPart(participant.name || participant.participant_name);
+        const pu = normalizeIdentityPart(participant.unit || participant.participant_unit);
+        return Boolean(pn && pu && an === pn && au === pu);
+    }
+
     function getSavedParticipant() {
         try {
             const raw = localStorage.getItem(LS_PART_KEY);
             if (raw) {
                 const p = JSON.parse(raw);
                 if (p && typeof p === 'object') {
-                    return { name: String(p.name || ''), unit: String(p.unit || ''), client_uid: getOrCreateClientUid() };
+                    const nm = String(p.name || '');
+                    const un = String(p.unit || '');
+                    return { name: nm, unit: un, client_uid: computeParticipantUid(nm, un) };
                 }
             }
         } catch (e) {}
@@ -41,7 +76,9 @@
     }
 
     function saveParticipant(name, unit) {
-        const clean = { name: String(name || '').trim(), unit: String(unit || '').trim(), client_uid: getOrCreateClientUid() };
+        const nm = String(name || '').trim();
+        const un = String(unit || '').trim();
+        const clean = { name: nm, unit: un, client_uid: computeParticipantUid(nm, un) };
         try { localStorage.setItem(LS_PART_KEY, JSON.stringify(clean)); } catch (e) {}
         return clean;
     }
@@ -289,17 +326,47 @@
             let shares = [];
             try { shares = JSON.parse(localStorage.getItem(LS_SHARES_KEY) || '[]'); } catch (e) {}
             let maxSeq = 0;
+            let maxMenuSeq = 0;
+            let menuCount = 0;
             shares.forEach((s) => {
-                if (s.share_date === dateStr && Number(s.menu_code) === mc && Number(s.seq_no) > maxSeq) {
-                    maxSeq = Number(s.seq_no);
+                if (Number(s.menu_code) === mc) {
+                    menuCount++;
+                    const mSeq = Number(s.menu_seq_no || 0);
+                    if (mSeq > maxMenuSeq) maxMenuSeq = mSeq;
+                    if (s.share_date === dateStr && Number(s.seq_no) > maxSeq) {
+                        maxSeq = Number(s.seq_no);
+                    }
                 }
             });
             const nextSeq = maxSeq + 1;
+            const nextMenuSeq = Math.max(maxMenuSeq, menuCount) + 1;
             if (nextSeq > 10) return Promise.resolve({ ok: false, error: 'Kuota 10 share/menu/hari penuh.' });
             const mmdd = dateStr.slice(5, 7) + dateStr.slice(8, 10);
             const last = nextSeq === 10 ? '0' : String(nextSeq);
             const pin = String(mc) + mmdd + last;
-            return Promise.resolve({ ok: true, pin: pin, share_id: 'SH-' + pin, menu_code: mc, share_date: dateStr, seq_no: nextSeq });
+            const prefix = menuSlugPrefix(mc);
+            const seqStr = String(nextMenuSeq).padStart(3, '0');
+            let rndHex = '';
+            try {
+                const buf = new Uint8Array(5);
+                global.crypto.getRandomValues(buf);
+                rndHex = Array.from(buf).map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+            } catch (e) {
+                rndHex = (Date.now().toString(16) + Math.floor(Math.random() * 0xfffff).toString(16)).slice(-10).toUpperCase();
+            }
+            const opaqueSid = 'SH-' + (rndHex.indexOf(pin) === -1 ? rndHex : rndHex.split('').reverse().join(''));
+            return Promise.resolve({
+                ok: true,
+                pin: pin,
+                share_id: opaqueSid,
+                menu_code: mc,
+                share_date: dateStr,
+                seq_no: nextSeq,
+                menu_seq_no: nextMenuSeq,
+                menu_seq_str: seqStr,
+                menu_prefix: prefix,
+                default_alias: 'rsj-' + prefix + seqStr
+            });
         }
 
         createShare(payload) {
@@ -340,6 +407,26 @@
             return Promise.resolve({ ok: true, shares: shares });
         }
 
+        _fetchStaticShareVault(shareId) {
+            const sid = String(shareId || '').trim().toUpperCase();
+            if (!/^SH-[A-Z0-9_-]{4,24}$/.test(sid)) {
+                return Promise.resolve({ ok: false, error: 'Kode paket share tidak valid.' });
+            }
+            return fetch('./data/shares/' + encodeURIComponent(sid) + '.enc?_t=' + Date.now(), { cache: 'no-store' })
+                .then((r) => {
+                    if (!r.ok) return null;
+                    return r.json().catch(() => null);
+                })
+                .then((data) => {
+                    if (!data || !data.encrypted_envelope) return null;
+                    if (data.status && data.status !== 'aktif') {
+                        return { ok: false, revoked: true, error: 'Tautan share ini telah dicabut oleh pemilik portal.' };
+                    }
+                    return { ok: true, share: data, source: 'static_vault' };
+                })
+                .catch(() => null);
+        }
+
         getShareByIdOrPin(shareId, pin) {
             if (this.mode === 'local_php') {
                 const q = shareId ? ('share_id=' + encodeURIComponent(shareId)) : ('pin=' + encodeURIComponent(pin || ''));
@@ -348,7 +435,16 @@
             if (this.mode === 'apps_script') {
                 const u = this.getEffectiveAppsScriptUrl();
                 const q = shareId ? ('share_id=' + encodeURIComponent(shareId)) : ('pin=' + encodeURIComponent(pin || ''));
-                return fetch(u + (u.includes('?') ? '&' : '?') + 'action=share_get&' + q + '&_t=' + Date.now(), { cache: 'no-store' }).then((r) => r.json());
+                return fetch(u + (u.includes('?') ? '&' : '?') + 'action=share_get&' + q + '&_t=' + Date.now(), { cache: 'no-store' })
+                    .then((r) => r.json())
+                    .then((res) => {
+                        if (res && res.ok) return res;
+                        if (shareId) {
+                            return this._fetchStaticShareVault(shareId).then((st) => st || res);
+                        }
+                        return res;
+                    })
+                    .catch(() => shareId ? this._fetchStaticShareVault(shareId).then((st) => st || { ok: false, error: 'Paket share tidak ditemukan.' }) : { ok: false, error: 'Gagal menghubungi Apps Script.' });
             }
             let shares = [];
             try { shares = JSON.parse(localStorage.getItem(LS_SHARES_KEY) || '[]'); } catch (e) {}
@@ -356,9 +452,17 @@
                 (shareId && String(s.share_id).toUpperCase() === String(shareId).toUpperCase()) ||
                 (pin && String(s.share_pin) === String(pin))
             );
-            if (!found) return Promise.resolve({ ok: false, error: 'Paket share tidak ditemukan.' });
-            if (found.status !== 'aktif') return Promise.resolve({ ok: false, revoked: true, error: 'Tautan share ini telah dicabut.' });
-            return Promise.resolve({ ok: true, share: found });
+            if (found) {
+                if (found.status !== 'aktif') return Promise.resolve({ ok: false, revoked: true, error: 'Tautan share ini telah dicabut.' });
+                return Promise.resolve({ ok: true, share: found });
+            }
+            if (shareId) {
+                return this._fetchStaticShareVault(shareId).then((stRes) => stRes || {
+                    ok: false,
+                    error: 'Paket share tidak ditemukan di server statis atau belum dipush ke GitHub Pages.'
+                });
+            }
+            return Promise.resolve({ ok: false, error: 'Paket share tidak ditemukan. Gunakan tautan #share=... lengkap atau pasang Google Apps Script.' });
         }
 
         setShareStatus(shareId, revoke) {
@@ -385,14 +489,31 @@
             return Promise.resolve({ ok: true, status: revoke ? 'dicabut' : 'aktif' });
         }
 
-        updateShareShortUrl(shareId, shortUrl) {
+        updateShareShortUrl(shareId, shortUrl, customSlug) {
+            const slug = sanitizeCustomAlias(customSlug || '');
             if (this.mode === 'local_php') {
                 return fetch('./local_api.php?action=share_update_short_url', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ action: 'share_update_short_url', share_id: shareId, short_url: shortUrl })
+                    body: JSON.stringify({ action: 'share_update_short_url', share_id: shareId, short_url: shortUrl, custom_slug: slug })
                 }).then((r) => r.json()).catch(() => ({ ok: false }));
             }
+            if (this.mode === 'apps_script') {
+                return fetch(this.getEffectiveAppsScriptUrl(), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({ action: 'share_update_short_url', token: this.syncToken, share_id: shareId, short_url: shortUrl, custom_slug: slug })
+                }).then((r) => r.json()).catch(() => ({ ok: false }));
+            }
+            let shares = [];
+            try { shares = JSON.parse(localStorage.getItem(LS_SHARES_KEY) || '[]'); } catch (e) {}
+            shares.forEach((s) => {
+                if (String(s.share_id) === String(shareId)) {
+                    s.short_url = shortUrl;
+                    if (slug) s.custom_slug = slug;
+                }
+            });
+            try { localStorage.setItem(LS_SHARES_KEY, JSON.stringify(shares)); } catch (e) {}
             return Promise.resolve({ ok: true });
         }
 
@@ -463,19 +584,39 @@
             return Promise.resolve({ status: 'success', id_highlight: newUid, note_text: payload.note_text || null, author_label: authorLabel, created_at: nowStr });
         }
 
-        deleteShareAnnotation(shareId, annUid, clientUid, isOwner) {
+        deleteShareAnnotation(shareId, annUid, clientUid, isOwner, participant) {
+            const part = participant || (!isOwner ? getSavedParticipant() : { name: '', unit: '' });
+            const pName = String(part.name || '').trim();
+            const pUnit = String(part.unit || '').trim();
             if (this.mode === 'local_php') {
                 return fetch('./local_api.php?action=ann_delete', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ action: 'ann_delete', share_id: shareId, id_highlight: annUid, client_uid: clientUid, owner: isOwner ? '1' : '0' })
+                    body: JSON.stringify({
+                        action: 'ann_delete',
+                        share_id: shareId,
+                        id_highlight: annUid,
+                        client_uid: clientUid,
+                        participant_name: pName,
+                        participant_unit: pUnit,
+                        owner: isOwner ? '1' : '0'
+                    })
                 }).then((r) => r.json());
             }
             if (this.mode === 'apps_script') {
                 return fetch(this.getEffectiveAppsScriptUrl(), {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                    body: JSON.stringify({ action: 'ann_delete', share_id: shareId, id_highlight: annUid, client_uid: clientUid, owner: isOwner ? '1' : '0', token: isOwner ? this.syncToken : '' })
+                    body: JSON.stringify({
+                        action: 'ann_delete',
+                        share_id: shareId,
+                        id_highlight: annUid,
+                        client_uid: clientUid,
+                        participant_name: pName,
+                        participant_unit: pUnit,
+                        owner: isOwner ? '1' : '0',
+                        token: isOwner ? this.syncToken : ''
+                    })
                 }).then((r) => r.json());
             }
             let all = [];
@@ -485,25 +626,42 @@
             return Promise.resolve({ status: 'success' });
         }
 
-        clearShareAnnotations(shareId, scopes, clientUid) {
+        clearShareAnnotations(shareId, scopes, clientUid, participant) {
+            const part = participant || getSavedParticipant();
+            const pName = String(part.name || '').trim();
+            const pUnit = String(part.unit || '').trim();
             if (this.mode === 'local_php') {
                 return fetch('./local_api.php?action=ann_clear', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ action: 'ann_clear', share_id: shareId, scopes: scopes, client_uid: clientUid })
+                    body: JSON.stringify({
+                        action: 'ann_clear',
+                        share_id: shareId,
+                        scopes: scopes,
+                        client_uid: clientUid,
+                        participant_name: pName,
+                        participant_unit: pUnit
+                    })
                 }).then((r) => r.json());
             }
             if (this.mode === 'apps_script') {
                 return fetch(this.getEffectiveAppsScriptUrl(), {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                    body: JSON.stringify({ action: 'ann_clear', share_id: shareId, scopes: scopes, client_uid: clientUid })
+                    body: JSON.stringify({
+                        action: 'ann_clear',
+                        share_id: shareId,
+                        scopes: scopes,
+                        client_uid: clientUid,
+                        participant_name: pName,
+                        participant_unit: pUnit
+                    })
                 }).then((r) => r.json());
             }
             const scSet = new Set((scopes || []).map(String));
             let all = [];
             try { all = JSON.parse(localStorage.getItem(LS_ANN_KEY) || '[]'); } catch (e) {}
-            all = all.filter((a) => !(String(a.share_id) === String(shareId) && String(a.client_uid) === String(clientUid) && a.ann_type !== 'comment' && scSet.has(String(a.scope_code))));
+            all = all.filter((a) => !(String(a.share_id) === String(shareId) && isSameParticipant(a, { name: pName, unit: pUnit, client_uid: clientUid }) && a.ann_type !== 'comment' && scSet.has(String(a.scope_code))));
             try { localStorage.setItem(LS_ANN_KEY, JSON.stringify(all)); } catch (e) {}
             return Promise.resolve({ status: 'success' });
         }
@@ -524,20 +682,22 @@
                 update(payload) {
                     return self.saveShareAnnotation(Object.assign({}, payload, {
                         share_id: shareId,
+                        participant_name: part.name,
+                        participant_unit: part.unit,
                         client_uid: part.client_uid
                     }));
                 },
                 remove(idHighlight) {
-                    return self.deleteShareAnnotation(shareId, idHighlight, part.client_uid, false);
+                    return self.deleteShareAnnotation(shareId, idHighlight, part.client_uid, false, part);
                 },
                 clear(moduleKey, scopes) {
-                    return self.clearShareAnnotations(shareId, scopes, part.client_uid);
+                    return self.clearShareAnnotations(shareId, scopes, part.client_uid, part);
                 }
             };
         }
 
-        // ---- Free 3-Layer URL Shortener + WA Share ----
-        shortenUrl(longUrl) {
+        // ---- Free 3-Layer URL Shortener + Custom Alias + WA Share ----
+        shortenUrl(longUrl, customAlias) {
             const u = String(longUrl || '').trim();
             if (!/^https?:\/\//i.test(u)) {
                 return Promise.resolve({ ok: false, error: 'URL harus diawali http:// atau https://' });
@@ -551,13 +711,38 @@
                 });
             }
 
-            const tryDirectDagD = () => fetch('https://da.gd/s?url=' + encodeURIComponent(u))
-                .then((r) => r.ok ? r.text() : '')
-                .then((txt) => {
-                    const clean = String(txt || '').trim();
-                    if (/^https?:\/\/\S+$/i.test(clean)) return { ok: true, short_url: clean, provider: 'da.gd' };
-                    return null;
-                }).catch(() => null);
+            const rawAlias = String(customAlias || '').trim();
+            const cleanAlias = rawAlias ? sanitizeCustomAlias(rawAlias) : '';
+            if (rawAlias && !cleanAlias) {
+                return Promise.resolve({
+                    ok: false,
+                    error: 'Alias kustom tidak valid. Gunakan huruf, angka, dan tanda hubung (-), minimal 5 karakter.'
+                });
+            }
+            if (cleanAlias && cleanAlias.length < 5) {
+                return Promise.resolve({
+                    ok: false,
+                    error: 'Alias kustom minimal 5 karakter (contoh: rsj-audit001).'
+                });
+            }
+
+            const tryDirectDagD = (aliasOpt) => {
+                if (aliasOpt && aliasOpt.length > 10) {
+                    return Promise.resolve(null);
+                }
+                const dagdUrl = 'https://da.gd/s?url=' + encodeURIComponent(u) + (aliasOpt ? ('&shorturl=' + encodeURIComponent(aliasOpt)) : '');
+                return fetch(dagdUrl)
+                    .then((r) => r.text().then((txt) => ({ status: r.status, ok: r.ok, txt: String(txt || '').trim() })))
+                    .then((res) => {
+                        if (res.ok && /^https?:\/\/\S+$/i.test(res.txt)) {
+                            return { ok: true, short_url: res.txt, provider: 'da.gd', alias_used: aliasOpt || '' };
+                        }
+                        if (aliasOpt) {
+                            return { ok: false, alias_taken: true, error: 'Alias "' + aliasOpt + '" sudah terpakai atau ditolak da.gd. Silakan pilih Saran Cepat atau ubah alias.' };
+                        }
+                        return null;
+                    }).catch(() => null);
+            };
 
             const tryDirectClck = () => fetch('https://clck.ru/--?url=' + encodeURIComponent(u))
                 .then((r) => r.ok ? r.text() : '')
@@ -568,20 +753,32 @@
                 }).catch(() => null);
 
             const viaBackend = () => {
+                const aliasParam = cleanAlias ? ('&alias=' + encodeURIComponent(cleanAlias)) : '';
                 if (this.mode === 'local_php') {
-                    return fetch('./local_api.php?action=shorten&url=' + encodeURIComponent(u)).then((r) => r.json()).catch(() => null);
+                    return fetch('./local_api.php?action=shorten&url=' + encodeURIComponent(u) + aliasParam).then((r) => r.json()).catch(() => null);
                 }
                 if (this.mode === 'apps_script') {
                     const ep = this.getEffectiveAppsScriptUrl();
-                    return fetch(ep + (ep.includes('?') ? '&' : '?') + 'action=shorten&url=' + encodeURIComponent(u)).then((r) => r.json()).catch(() => null);
+                    return fetch(ep + (ep.includes('?') ? '&' : '?') + 'action=shorten&url=' + encodeURIComponent(u) + aliasParam).then((r) => r.json()).catch(() => null);
                 }
                 return Promise.resolve(null);
             };
 
             return viaBackend().then((res) => {
                 if (res && res.ok && res.short_url) return res;
-                return tryDirectDagD().then((d1) => {
-                    if (d1) return d1;
+                if (cleanAlias && res && res.alias_taken) return res;
+                if (cleanAlias) {
+                    return tryDirectDagD(cleanAlias).then((d1) => {
+                        if (d1) return d1;
+                        return {
+                            ok: false,
+                            alias_taken: Boolean(res && res.alias_taken),
+                            error: (res && res.error) || 'Alias "' + cleanAlias + '" belum tersedia (TinyURL membutuhkan mode Server Lokal atau Cloud Sync Apps Script untuk alias >10 karakter). Coba gunakan tombol "Perpendek Acak" atau aktifkan Cloud Sync.'
+                        };
+                    });
+                }
+                return tryDirectDagD('').then((d1) => {
+                    if (d1 && d1.ok) return d1;
                     return tryDirectClck().then((d2) => {
                         if (d2) return d2;
                         return { ok: false, error: 'Layanan penyingkat URL sedang sibuk; gunakan tautan lengkap.' };
@@ -589,6 +786,105 @@
                 });
             });
         }
+
+        // ---- SATUSEHAT 1-URL PIN & Policy Management ----
+        pushSharesToGitHub() {
+            if (this.mode !== 'local_php') {
+                return Promise.resolve({ ok: false, error: 'Push statis hanya tersedia dari portal lokal Apache.' });
+            }
+            return fetch('./local_api.php?action=share_push_static', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'share_push_static', token: this.syncToken || '' })
+            }).then((r) => r.json());
+        }
+
+        getSatusehatPolicy() {
+            if (this.mode === 'local_php') {
+                return fetch('./local_api.php?action=satusehat_policy&_t=' + Date.now(), { cache: 'no-store' })
+                    .then((r) => r.json())
+                    .catch(() => ({ ok: false, access_mode: 'open', require_pin: false }));
+            }
+            const ep = this.getEffectiveAppsScriptUrl();
+            if (this.mode === 'apps_script' && ep) {
+                return fetch(ep + (ep.includes('?') ? '&' : '?') + 'action=satusehat_policy&_t=' + Date.now(), { cache: 'no-store' })
+                    .then((r) => r.json())
+                    .catch(() => ({ ok: false, access_mode: 'open', require_pin: false }));
+            }
+            return fetch('../simrs-satusehat/data/portal_policy.json?_t=' + Date.now(), { cache: 'no-store' })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((p) => p ? {
+                    ok: true,
+                    access_mode: p.access_mode === 'pin' ? 'pin' : 'open',
+                    require_pin: Boolean(p.require_pin || p.access_mode === 'pin'),
+                    has_plain_json: !(p.require_pin || p.access_mode === 'pin'),
+                    has_enc_vault: true,
+                    updated_at: p.updated_at || '',
+                    source: 'static_policy'
+                } : { ok: false, access_mode: 'open', require_pin: false })
+                .catch(() => ({ ok: false, access_mode: 'open', require_pin: false }));
+        }
+
+        setSatusehatPolicy(opts) {
+            const payload = {
+                action: 'satusehat_set_policy',
+                token: this.syncToken || '',
+                access_mode: opts && opts.access_mode === 'pin' ? 'pin' : 'open',
+                satusehat_pin: (opts && opts.satusehat_pin) ? String(opts.satusehat_pin).trim() : '',
+                do_push: Boolean(opts && opts.do_push)
+            };
+            if (this.mode === 'local_php') {
+                return fetch('./local_api.php?action=satusehat_set_policy', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                }).then((r) => r.json());
+            }
+            const ep = this.getEffectiveAppsScriptUrl();
+            if (this.mode === 'apps_script' && ep) {
+                return fetch(ep, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({
+                        action: 'satusehat_set_policy',
+                        token: this.syncToken || '',
+                        access_mode: payload.access_mode,
+                        updated_by: (opts && opts.updated_by) || 'Owner Portal'
+                    })
+                }).then((r) => r.json());
+            }
+            return Promise.resolve({
+                ok: false,
+                error: 'Perubahan mode PIN & enkripsi 1-URL hanya bisa dieksekusi dari Lokal PHP (http://localhost/test_simrs_rdg/) atau Google Apps Script yang terhubung.'
+            });
+        }
+    }
+
+    const MENU_SLUG_MAP = {
+        1: 'konfirmasi',
+        2: 'temuan',
+        3: 'keputusan',
+        4: 'audit',
+        5: 'sak',
+        6: 'uat',
+        7: 'paket'
+    };
+
+    function menuSlugPrefix(menuCode) {
+        const mc = parseInt(menuCode, 10) || 1;
+        return MENU_SLUG_MAP[mc] || 'paket';
+    }
+
+    function sanitizeCustomAlias(raw) {
+        let s = String(raw || '').trim().toLowerCase();
+        if (!s) return '';
+        s = s.replace(/_/g, '-');
+        s = s.replace(/[^a-z0-9-]+/g, '-');
+        s = s.replace(/-+/g, '-').replace(/^-+|-+$/g, '');
+        if (s.length > 30) {
+            s = s.slice(0, 30).replace(/-+$/g, '');
+        }
+        return s;
     }
 
     function buildWhatsAppShareUrl(opts) {
@@ -606,7 +902,7 @@
         lines.push('');
         lines.push('Tautan Buka: ' + (opts.shortUrl || opts.longUrl || ''));
         if (opts.pin) {
-            lines.push('PIN Akses (6 Digit): *' + opts.pin + '*');
+            lines.push((opts.pinLabel || 'PIN Akses (6 Digit)') + ': *' + opts.pin + '*');
         }
         const msg = lines.join('\n');
         return {
@@ -617,9 +913,16 @@
 
     global.PortalBackend = PortalBackend;
     global.buildWhatsAppShareUrl = buildWhatsAppShareUrl;
+    global.PortalSlugHelper = {
+        menuSlugPrefix: menuSlugPrefix,
+        sanitizeCustomAlias: sanitizeCustomAlias
+    };
     global.PortalIdentity = {
         getOrCreateClientUid: getOrCreateClientUid,
         getSavedParticipant: getSavedParticipant,
-        saveParticipant: saveParticipant
+        saveParticipant: saveParticipant,
+        normalizeIdentityPart: normalizeIdentityPart,
+        computeParticipantUid: computeParticipantUid,
+        isSameParticipant: isSameParticipant
     };
 })(window);

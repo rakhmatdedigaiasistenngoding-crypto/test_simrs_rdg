@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Portal Terpadu SIMRS RSJD Provinsi Lampung — test_simrs_rdg</title>
-    <link rel="stylesheet" href="assets/portal.css?v=20261209">
+    <link rel="stylesheet" href="assets/portal.css?v=20261210h">
 </head>
 <body>
     <!-- GERBANG PIN TERENKRIPSI -->
@@ -16,33 +16,15 @@
                 Masukkan PIN Pemilik portal atau PIN 6 digit paket Share untuk membuka dokumen terkait.
             </p>
             <div id="gateAlert" class="alert-err hidden"></div>
-            <form id="gateForm">
+            <form id="gateForm" autocomplete="off">
                 <div id="gateParticipantFields" class="hidden" style="margin-bottom:10px; text-align:left;">
                     <label style="display:block; font-size:12px; font-weight:700; color:#1e293b; margin-bottom:4px;">Nama Lengkap / Panggilan Anda:</label>
-                    <input type="text" id="participantNameInput" class="form-ctrl" style="width:100%; margin-bottom:8px;" maxlength="100" placeholder="Mis. dr. Andi / Ns. Rina / Ibu Dina">
+                    <input type="text" id="participantNameInput" name="participant_display_name" class="form-ctrl" style="width:100%; margin-bottom:8px;" maxlength="100" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Mis. dr. Andi / Ns. Rina / Ibu Dina">
                     <label style="display:block; font-size:12px; font-weight:700; color:#1e293b; margin-bottom:4px;">Bagian / Unit Kerja:</label>
-                    <input type="text" id="participantUnitInput" class="form-ctrl" style="width:100%;" maxlength="120" list="unitSuggestions" placeholder="Mis. Komite Medik / Keperawatan / Instalasi Lab">
-                    <datalist id="unitSuggestions">
-                        <option value="Direksi / Manajemen">
-                        <option value="Komite Medik">
-                        <option value="Komite Mutu">
-                        <option value="Pelayanan Medis">
-                        <option value="Keperawatan">
-                        <option value="Instalasi Laboratorium">
-                        <option value="Instalasi Farmasi">
-                        <option value="Kasir / Keuangan / BLUD">
-                        <option value="Rekam Medis">
-                        <option value="IGD">
-                        <option value="Rawat Inap">
-                        <option value="Poliklinik / Rawat Jalan">
-                        <option value="MPP">
-                        <option value="Psikologi Klinis">
-                        <option value="Rehabilitasi Mental">
-                        <option value="Tim IT / SIMRS">
-                    </datalist>
+                    <input type="text" id="participantUnitInput" name="participant_unit_manual" class="form-ctrl" style="width:100%;" maxlength="120" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Mis. Komite Medik / Keperawatan / Instalasi Lab">
                 </div>
                 <label id="pinFieldLabel" class="hidden" style="display:block; font-size:12px; font-weight:700; color:#1e293b; margin-bottom:4px; text-align:left;">PIN Akses (6 Digit):</label>
-                <input type="password" id="pinInput" class="gate-input" inputmode="numeric" maxlength="16" placeholder="••••••" autocomplete="off" required>
+                <input type="text" id="pinInput" name="portal_access_pin" class="gate-input gate-pin-mask" inputmode="numeric" maxlength="16" placeholder="••••••" autocomplete="one-time-code" autocorrect="off" spellcheck="false" required>
                 <button type="submit" id="gateSubmitBtn" class="btn btn-primary btn-block">Buka Portal / Paket</button>
             </form>
             <div id="gateSwitchBack" class="hidden" style="margin-top:10px; text-align:center;">
@@ -59,8 +41,11 @@
     <div id="appShell" class="app-shell hidden">
         <aside id="appSidebar" class="sidebar no-print">
             <div class="sb-brand">
-                <h2>test_simrs_rdg</h2>
-                <small id="sbModeSubtitle">Portal Terpadu RSJD Lampung</small>
+                <div class="sb-brand-text">
+                    <h2>test_simrs_rdg</h2>
+                    <small id="sbModeSubtitle">Portal Terpadu RSJD Lampung</small>
+                </div>
+                <button type="button" id="btnMobSidebarToggle" class="btn btn-dark btn-sm sb-mob-toggle" aria-expanded="true" aria-controls="sbNav">&#9652; Ringkas Menu</button>
             </div>
             <nav id="sbNav" class="sb-nav"></nav>
             <div class="sb-footer">
@@ -72,10 +57,13 @@
         </aside>
 
         <main class="main-area">
-            <header class="topbar no-print">
-                <div class="topbar-title">
-                    <h1 id="pageTitle">Dashboard Portal</h1>
-                    <small id="pageSubtitle">Memuat...</small>
+            <header class="topbar no-print" id="mainTopbar">
+                <div class="topbar-head-row">
+                    <div class="topbar-title">
+                        <h1 id="pageTitle">Dashboard Portal</h1>
+                        <small id="pageSubtitle">Memuat...</small>
+                    </div>
+                    <button type="button" id="btnMobTopbarToggle" class="btn btn-outline btn-sm tb-mob-toggle" aria-expanded="true" aria-controls="mainTopbar">&#9652; Ringkas Alat</button>
                 </div>
                 <div class="topbar-actions">
                     <span id="topSyncPill" class="status-pill">Mode: -</span>
@@ -85,6 +73,19 @@
             </header>
 
             <div id="contentArea" class="content-wrap"></div>
+
+            <footer class="spinoff-footer">
+                <div class="spinoff-footer-main">
+                    <strong>TIM IT - Rakhmat Dedi G - RSJD Provinsi Lampung</strong>
+                    <span class="footer-sep">&bull;</span>
+                    <span>Portal Terpadu SIMRS RSJD Provinsi Lampung &mdash; test_simrs_rdg</span>
+                </div>
+                <div class="spinoff-footer-meta">
+                    <span>&copy; 2026 Rumah Sakit Jiwa Daerah Provinsi Lampung</span>
+                    <span class="footer-sep">&bull;</span>
+                    <span>Dokumen Kolaborasi &amp; Pengawasan Internal Terenkripsi</span>
+                </div>
+            </footer>
         </main>
     </div>
 
@@ -100,9 +101,11 @@
         </div>
     </div>
 
-    <script src="assets/crypto-helper.js?v=20261209"></script>
-    <script src="assets/sb_print_highlighter.js?v=20261209"></script>
-    <script src="assets/portal-sync.js?v=20261209"></script>
-    <script src="assets/portal-app.js?v=20261209"></script>
+    <button type="button" id="btnBackToTop" class="btn-back-to-top no-print" title="Kembali ke Atas" aria-label="Kembali ke Atas">&#8593;</button>
+
+    <script src="assets/crypto-helper.js?v=20261210h"></script>
+    <script src="assets/sb_print_highlighter.js?v=20261210h"></script>
+    <script src="assets/portal-sync.js?v=20261210h"></script>
+    <script src="assets/portal-app.js?v=20261210h"></script>
 </body>
 </html>

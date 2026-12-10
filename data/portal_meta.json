@@ -2,13 +2,13 @@
     "portal_name": "test_simrs_rdg",
     "title": "Portal Terpadu Audit, DevHub, SAK 3S & UAT SIMRS RSJD Provinsi Lampung",
     "version": "v1.0",
-    "generated_at": "09 Des 2026 08:48 WIB",
+    "generated_at": "10 Des 2026 10:59 WIB",
     "github_pages_url": "https://rakhmatdedigaiasistenngoding-crypto.github.io/test_simrs_rdg/",
     "apps_script_url": "",
     "menu_codes": {
         "1": {
             "key": "konfirmasi_rs",
-            "label": "Daftar Konfirmasi RS"
+            "label": "Daftar Konfirmasi RS (Pertanyaan)"
         },
         "2": {
             "key": "temuan",
@@ -16,7 +16,7 @@
         },
         "3": {
             "key": "keputusan",
-            "label": "Log Keputusan Perubahan (WHY/ADR)"
+            "label": "Progres Kerja & Keputusan (ADR)"
         },
         "4": {
             "key": "laporan",
@@ -28,7 +28,7 @@
         },
         "6": {
             "key": "uat",
-            "label": "Pusat Uji Coba UAT"
+            "label": "Portal SATUSEHAT & Pusat UAT"
         },
         "7": {
             "key": "multi",
@@ -36,12 +36,13 @@
         }
     },
     "counts": {
-        "konfirmasi": 12,
+        "konfirmasi": 15,
         "temuan": 50,
-        "keputusan": 7,
-        "laporan": 37,
-        "uat": 3,
-        "highlights": 42,
-        "media_ss": 6
+        "progres": 7,
+        "keputusan": 8,
+        "laporan": 38,
+        "uat": 4,
+        "highlights": 49,
+        "media_ss": 29
     }
 }

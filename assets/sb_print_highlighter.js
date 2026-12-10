@@ -32,6 +32,7 @@
                 initiallyVisible: true,
                 initiallyNotesVisible: true,
                 initiallyOthersVisible: true,
+                initiallySelfVisible: true,
                 statusBadgeSelector: '#hlStatusBadge',
                 toggleModeBtnSelector: '#btnToggleStabiloMode',
                 toggleShowBtnSelector: '#btnToggleShowHl',
@@ -58,8 +59,10 @@
             this.isVisible = Boolean(this.cfg.initiallyVisible);
             this.isNotesVisible = Boolean(this.cfg.initiallyNotesVisible);
             this.isOthersVisible = Boolean(this.cfg.initiallyOthersVisible);
+            this.isSelfVisible = (this.cfg.initiallySelfVisible !== undefined) ? Boolean(this.cfg.initiallySelfVisible) : true;
             this.pendingSelection = null;
             this.activeEditMarkId = null;
+            this._selDebounce = null;
             this._destroyed = false;
 
             this.statusEl = document.querySelector(this.cfg.statusBadgeSelector);
@@ -73,6 +76,7 @@
             this._applyVisibilityClass();
             this._applyNotesVisibilityClass();
             this._applyOthersVisibilityClass();
+            this._applySelfVisibilityClass();
             this.applyAllHighlights();
             this._bindEvents();
             this._refreshStatus();
@@ -89,17 +93,19 @@
         }
 
         _createPopovers() {
-            // 1. Popover saat menyeleksi teks baru (4 warna + catatan opsional)
+            // 1. Popover saat menyeleksi teks baru (4 warna + catatan opsional + pratinjau teks di HP)
             this.selPopover = document.createElement('div');
             this.selPopover.className = 'sb-hl-popover no-print';
             this.selPopover.style.display = 'none';
-            let html = '<div class="sb-hl-pop-row"><span class="sb-hl-pop-lbl">Stabilo:</span>';
+            let html = '<div class="sb-hl-preview-txt"></div>';
+            html += '<div class="sb-hl-pop-row"><span class="sb-hl-pop-lbl">Stabilo:</span>';
             this.cfg.colorPalette.forEach((c) => {
                 html += '<button type="button" class="sb-hl-swatch" data-color="' + c.key + '" title="' + c.label + '" style="background:' + c.hex + '; border-color:' + c.border + ';"></button>';
             });
             html += '<button type="button" class="sb-hl-close-btn" data-action="cancel" title="Batal">&times;</button></div>';
             html += '<div class="sb-hl-note-row"><input type="text" class="sb-hl-note-input" maxlength="500" placeholder="Catatan opsional (lalu klik warna)..."></div>';
             this.selPopover.innerHTML = html;
+            this.selPreviewEl = this.selPopover.querySelector('.sb-hl-preview-txt');
             this.selNoteInput = this.selPopover.querySelector('.sb-hl-note-input');
             document.body.appendChild(this.selPopover);
 
@@ -139,6 +145,38 @@
                 setTimeout(() => this._handleTextSelection(), 10);
             };
             this.container.addEventListener('mouseup', this._onContainerMouseUp);
+
+            // Dukungan layar sentuh HP (Android / iOS): touchend + selectionchange ter-debounce
+            this._scheduleSelectionCheck = (delayMs) => {
+                if (!this.stabiloMode || this._destroyed) return;
+                const active = document.activeElement;
+                if (active && active.closest && active.closest('.sb-hl-popover, .sb-hl-edit-popover')) {
+                    return;
+                }
+                if (this._selDebounce) clearTimeout(this._selDebounce);
+                this._selDebounce = setTimeout(() => {
+                    this._selDebounce = null;
+                    if (!this.stabiloMode || this._destroyed) return;
+                    const act2 = document.activeElement;
+                    if (act2 && act2.closest && act2.closest('.sb-hl-popover, .sb-hl-edit-popover')) return;
+                    this._handleTextSelection();
+                }, delayMs);
+            };
+
+            this._onContainerTouchEnd = (e) => {
+                if (!this.stabiloMode) return;
+                if (e.target && e.target.closest && e.target.closest('.sb-hl-popover, .sb-hl-edit-popover')) return;
+                this._scheduleSelectionCheck(180);
+            };
+            this.container.addEventListener('touchend', this._onContainerTouchEnd, { passive: true });
+
+            this._onSelectionChange = () => {
+                if (!this.stabiloMode) return;
+                const sel = window.getSelection();
+                if (!sel || sel.isCollapsed || sel.toString().trim().length < 2) return;
+                this._scheduleSelectionCheck(250);
+            };
+            document.addEventListener('selectionchange', this._onSelectionChange);
 
             this._onContainerClick = (e) => {
                 const badge = e.target && e.target.closest ? e.target.closest('sup.sb-hl-note-badge[data-hl-note-for]') : null;
@@ -234,6 +272,24 @@
             };
             document.addEventListener('mousedown', this._onDocMouseDown);
 
+            this._onDocTouchStart = (e) => {
+                if (!e.target || !e.target.closest) return;
+                if (
+                    e.target.closest('.sb-hl-popover') ||
+                    e.target.closest('.sb-hl-edit-popover') ||
+                    e.target.closest('mark.sb-hl[data-hl-id]') ||
+                    e.target.closest('sup.sb-hl-note-badge')
+                ) {
+                    return;
+                }
+                // Jangan tutup popover jika user sedang menggeser gagang seleksi di dalam teks saat Mode Stabilo ON
+                if (this.stabiloMode && e.target.closest('[' + this.cfg.scopeAttr + '][' + this.cfg.sectionAttr + ']')) {
+                    return;
+                }
+                this._hidePopovers();
+            };
+            document.addEventListener('touchstart', this._onDocTouchStart, { passive: true });
+
             this._onDocKeyDown = (e) => {
                 if (e.key === 'Escape') {
                     this._hidePopovers();
@@ -244,16 +300,23 @@
 
         destroy() {
             this._destroyed = true;
+            if (this._selDebounce) {
+                clearTimeout(this._selDebounce);
+                this._selDebounce = null;
+            }
             this._hidePopovers();
-            document.body.classList.remove('sb-stabilo-active');
+            document.body.classList.remove('sb-stabilo-active', 'sb-self-hl-hidden');
             if (this.btnMode && this._onBtnModeClick) this.btnMode.removeEventListener('click', this._onBtnModeClick);
             if (this.btnShow && this._onBtnShowClick) this.btnShow.removeEventListener('click', this._onBtnShowClick);
             if (this.btnNotes && this._onBtnNotesClick) this.btnNotes.removeEventListener('click', this._onBtnNotesClick);
             if (this.btnOthers && this._onBtnOthersClick) this.btnOthers.removeEventListener('click', this._onBtnOthersClick);
             if (this.btnClear && this._onBtnClearClick) this.btnClear.removeEventListener('click', this._onBtnClearClick);
             if (this.container && this._onContainerMouseUp) this.container.removeEventListener('mouseup', this._onContainerMouseUp);
+            if (this.container && this._onContainerTouchEnd) this.container.removeEventListener('touchend', this._onContainerTouchEnd);
             if (this.container && this._onContainerClick) this.container.removeEventListener('click', this._onContainerClick);
+            if (this._onSelectionChange) document.removeEventListener('selectionchange', this._onSelectionChange);
             if (this._onDocMouseDown) document.removeEventListener('mousedown', this._onDocMouseDown);
+            if (this._onDocTouchStart) document.removeEventListener('touchstart', this._onDocTouchStart);
             if (this._onDocKeyDown) document.removeEventListener('keydown', this._onDocKeyDown);
             if (this.selPopover && this.selPopover.parentNode) this.selPopover.parentNode.removeChild(this.selPopover);
             if (this.editPopover && this.editPopover.parentNode) this.editPopover.parentNode.removeChild(this.editPopover);
@@ -292,6 +355,58 @@
             this.isOthersVisible = !this.isOthersVisible;
             this._applyOthersVisibilityClass();
             this._hidePopovers();
+        }
+
+        toggleSelfVisibility() {
+            this.isSelfVisible = !this.isSelfVisible;
+            this._applySelfVisibilityClass();
+            this._hidePopovers();
+        }
+
+        setStabiloMode(active) {
+            const target = Boolean(active);
+            this.stabiloMode = target;
+            if (this.stabiloMode && !this.isVisible) {
+                this.isVisible = true;
+                this._applyVisibilityClass();
+                this._syncUrlParam('show_hl', '1');
+            }
+            document.body.classList.toggle('sb-stabilo-active', this.stabiloMode);
+            if (this.btnMode) {
+                this.btnMode.classList.toggle('active', this.stabiloMode);
+                this.btnMode.textContent = this.stabiloMode ? 'Mode Stabilo: ON (Blok Teks)' : 'Mode Stabilo: OFF';
+            }
+            if (!this.stabiloMode) this._hidePopovers();
+        }
+
+        setVisibility(visible) {
+            this.isVisible = Boolean(visible);
+            this._applyVisibilityClass();
+            this._syncUrlParam('show_hl', this.isVisible ? '1' : '0');
+            if (!this.isVisible) this._hidePopovers();
+        }
+
+        setNotesVisibility(visible) {
+            this.isNotesVisible = Boolean(visible);
+            this._applyNotesVisibilityClass();
+            this._syncUrlParam('show_notes', this.isNotesVisible ? '1' : '0');
+            if (!this.isNotesVisible) this._hidePopovers();
+        }
+
+        setOthersVisibility(visible) {
+            this.isOthersVisible = Boolean(visible);
+            this._applyOthersVisibilityClass();
+            this._hidePopovers();
+        }
+
+        setSelfVisibility(visible) {
+            this.isSelfVisible = Boolean(visible);
+            this._applySelfVisibilityClass();
+            this._hidePopovers();
+        }
+
+        _applySelfVisibilityClass() {
+            document.body.classList.toggle('sb-self-hl-hidden', !this.isSelfVisible);
         }
 
         _applyVisibilityClass() {
@@ -340,8 +455,23 @@
             this.activeEditMarkId = null;
         }
 
+        _isMobileViewport() {
+            if (window.innerWidth <= 768) return true;
+            try {
+                if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
+            } catch (e) {}
+            return ('ontouchstart' in window) && window.innerWidth <= 1024;
+        }
+
         _positionPopover(popEl, rect) {
             popEl.style.display = 'flex';
+            if (this._isMobileViewport()) {
+                popEl.classList.add('sb-hl-mobile-sheet');
+                popEl.style.top = '';
+                popEl.style.left = '';
+                return;
+            }
+            popEl.classList.remove('sb-hl-mobile-sheet');
             const popW = popEl.offsetWidth || 260;
             const popH = popEl.offsetHeight || 72;
             let top = window.scrollY + rect.top - popH - 8;
@@ -416,8 +546,14 @@
                 prefixText: ctx.prefix,
                 suffixText: ctx.suffix
             };
+            if (this.selPreviewEl) {
+                const prev = exactText.length > 65 ? (exactText.slice(0, 62) + '...') : exactText;
+                this.selPreviewEl.textContent = '"' + prev + '"';
+            }
             if (this.selNoteInput) {
-                this.selNoteInput.value = '';
+                if (this.selPopover.style.display !== 'flex') {
+                    this.selNoteInput.value = '';
+                }
             }
 
             const rect = range.getBoundingClientRect();
@@ -744,7 +880,7 @@
                 if (marks.length) {
                     const lastMark = marks[marks.length - 1];
                     const sup = document.createElement('sup');
-                    sup.className = 'sb-hl-note-badge' + (hl.is_other_participant ? ' sb-hl-other-badge' : '');
+                    sup.className = 'sb-hl-note-badge' + (hl.is_other_participant ? ' sb-hl-other-badge' : ' sb-hl-self-badge');
                     sup.setAttribute('data-hl-note-for', idStr);
                     sup.setAttribute('title', (authorLabel ? authorLabel + ': ' : '') + noteTxt);
                     sup.textContent = '[' + num + ']';
@@ -782,7 +918,7 @@
                 ul.className = 'sb-hl-notes-list';
                 list.forEach((entry) => {
                     const li = document.createElement('li');
-                    li.className = 'sb-hl-note-item' + (entry.is_other ? ' sb-hl-other-note' : '');
+                    li.className = 'sb-hl-note-item' + (entry.is_other ? ' sb-hl-other-note' : ' sb-hl-self-note');
 
                     const numBadge = document.createElement('span');
                     numBadge.className = 'sb-hl-note-num sb-hl-' + entry.color;
@@ -950,7 +1086,7 @@
                     return;
                 }
                 const mark = document.createElement('mark');
-                mark.className = 'sb-hl sb-hl-' + color + (mInfo.isOther ? ' sb-hl-other' : '') + (mInfo.isLocked ? ' sb-hl-locked' : '');
+                mark.className = 'sb-hl sb-hl-' + color + (mInfo.isOther ? ' sb-hl-other' : ' sb-hl-self') + (mInfo.isLocked ? ' sb-hl-locked' : '');
                 mark.setAttribute('data-hl-id', String(hlId));
                 if (mInfo.isLocked) mark.setAttribute('data-hl-locked', '1');
                 if (mInfo.authorLabel) mark.setAttribute('data-hl-author', String(mInfo.authorLabel));

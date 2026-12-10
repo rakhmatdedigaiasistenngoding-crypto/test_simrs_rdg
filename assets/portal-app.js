@@ -5,12 +5,12 @@
     'use strict';
 
     const MENU_DEFS = {
-        1: { code: 1, key: 'konfirmasi_rs', label: 'Daftar Konfirmasi RS', badge: '1' },
+        1: { code: 1, key: 'konfirmasi_rs', label: 'Daftar Konfirmasi RS (Pertanyaan)', badge: '1' },
         2: { code: 2, key: 'temuan',        label: 'Temuan Permasalahan DevHub', badge: '2' },
-        3: { code: 3, key: 'keputusan',     label: 'Log Keputusan Perubahan (WHY/ADR)', badge: '3' },
+        3: { code: 3, key: 'keputusan',     label: 'Progres Kerja & Keputusan (ADR)', badge: '3' },
         4: { code: 4, key: 'laporan',       label: 'Pusat Laporan Audit & Pengujian', badge: '4' },
         5: { code: 5, key: 'sak_3s',        label: 'Website SAK 3S PPNI', badge: '5' },
-        6: { code: 6, key: 'uat',           label: 'Pusat Uji Coba UAT', badge: '6' },
+        6: { code: 6, key: 'uat',           label: 'Portal SATUSEHAT & UAT', badge: '6' },
         7: { code: 7, key: 'multi',         label: 'Paket Campuran Multi-Menu', badge: '7' }
     };
 
@@ -30,13 +30,18 @@
         activeMenu: 'dashboard',
         highlighter: null,
         showHl: true,
+        showSelfHl: true,
         showNotes: true,
         showOtherHl: true,
         showSs: true,
+        showLampiran: true,
+        showPenjelasan: true,
+        audienceMode: 'all', // 'all' | 'nonteknis' | 'teknis'
         konfLampiran: 'ringkas', // 'off' | 'ringkas' | 'lengkap'
         selectedForShare: {
             konfirmasi_rs: new Set(),
             temuan: new Set(),
+            progres: new Set(),
             keputusan: new Set(),
             laporan: new Set(),
             uat: new Set()
@@ -48,12 +53,14 @@
             temuanSearch: '',
             temuanStatus: '',
             kepSearch: '',
+            kepTab: 'all',
             lapSearch: '',
             lapCat: ''
         },
         activeReportPreview: null,
-        activeUatId: 'cppt-perawat',
-        sharesList: []
+        activeUatId: 'simrs-satusehat',
+        sharesList: [],
+        satusehatPolicy: null
     };
 
     const $ = (id) => document.getElementById(id);
@@ -105,9 +112,232 @@
         return h === 'localhost' || h === '127.0.0.1';
     }
 
+    function isTrustedChildOrigin(org) {
+        if (!org || org === 'null') return false;
+        if (org === global.location.origin) return true;
+        if (org === 'https://rakhmatdedigaiasistenngoding-crypto.github.io') return true;
+        return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(org);
+    }
+
+    function getEffectivePortalIdentity() {
+        const pName = String((STATE.participant && STATE.participant.name) || '').trim();
+        const pUnit = String((STATE.participant && STATE.participant.unit) || '').trim();
+        if (STATE.role === 'owner') {
+            return {
+                name: pName || 'Tim IT (Pemilik Portal)',
+                unit: pUnit || 'SIMRS RSJD Lampung',
+                locked: true
+            };
+        }
+        return {
+            name: pName || 'Peninjau Portal',
+            unit: pUnit || 'RSJD Lampung',
+            locked: true
+        };
+    }
+
+    function getSatusehatUnlockPin() {
+        const fromMeta = STATE.master && STATE.master.meta && STATE.master.meta.satusehat_pin;
+        const fromPkg = STATE.sharePkg && STATE.sharePkg.satusehat_pin;
+        return String(fromMeta || fromPkg || '').trim();
+    }
+
+    function sendAuthToSatusehatIframe(iframeEl) {
+        if (!iframeEl || !iframeEl.contentWindow) return;
+        const src = String(iframeEl.getAttribute('src') || iframeEl.src || '');
+        if (!src || src.indexOf('simrs-satusehat') === -1) return;
+        let targetOrigin = '*';
+        try {
+            const u = new URL(src, global.location.href);
+            if (!isTrustedChildOrigin(u.origin)) return;
+            targetOrigin = u.origin;
+        } catch (e) {
+            return;
+        }
+        const id = getEffectivePortalIdentity();
+        try {
+            iframeEl.contentWindow.postMessage({
+                type: 'SIMRS_PORTAL_AUTH',
+                name: id.name,
+                unit: id.unit,
+                pin: getSatusehatUnlockPin(),
+                locked: true
+            }, targetOrigin);
+        } catch (e) {}
+    }
+
+    function renderSatusehatPolicyHost(host, area, activeMod, activeUrl) {
+        if (!host) return;
+        const pol = STATE.satusehatPolicy || { ok: false, access_mode: 'open', require_pin: false, has_plain_json: true, has_enc_vault: true };
+        const reqPin = Boolean(pol.require_pin || pol.access_mode === 'pin');
+        const curMode = reqPin ? 'pin' : 'open';
+        const currentPin = getSatusehatUnlockPin() || '';
+        const isLocal = isLocalEnv();
+        const hasApps = Boolean(STATE.backend && typeof STATE.backend.getEffectiveAppsScriptUrl === 'function' && STATE.backend.getEffectiveAppsScriptUrl());
+        const canSaveLocalOrRemote = (STATE.backend && (STATE.backend.mode === 'local_php' || (STATE.backend.mode === 'apps_script' && hasApps)));
+        const statusCls = reqPin ? 'badge-sedang' : 'badge-ok';
+        const statusTxt = reqPin
+            ? '\uD83D\uDD12 Akses Menu SATUSEHAT 1-URL: WAJIB PIN (AES-256-GCM)'
+            : '\uD83D\uDD13 Akses Menu SATUSEHAT 1-URL: TANPA PIN (Langsung)';
+        const jsonTxt = (pol.has_plain_json === false)
+            ? 'JSON polos DIHAPUS (hanya satusehat_portal_data.enc)'
+            : 'JSON polos + satusehat_portal_data.enc tersedia';
+        const updTxt = pol.updated_at ? (' &bull; Update: ' + esc(pol.updated_at)) : '';
+
+        host.innerHTML =
+            '<div id="ss1UrlPolicyCard" class="panel-card ss-policy-card no-print">' +
+                '<div class="ss-policy-head">' +
+                    '<div>' +
+                        '<b class="ss-policy-title">Pengaturan Akses Menu Web SATUSEHAT 1-URL (Portal Terpadu Tetap Wajib PIN)</b>' +
+                        '<div class="ss-policy-sub">Web Portal Terpadu (<code>test_simrs_rdg</code>) <b>selalu memakai PIN</b>. Opsi ini khusus mengatur apakah <b>menu web SATUSEHAT di dalamnya</b> (saat dibuka lewat 1 URL <code>simrs-satusehat</code>) terbuka langsung tanpa PIN (Pencatat ketik manual) atau terkunci PIN AES-256-GCM (JSON polos dihapus &amp; Pencatat dikunci).</div>' +
+                    '</div>' +
+                    '<div style="text-align:right;">' +
+                        '<span class="badge ' + statusCls + '">' + statusTxt + '</span>' +
+                        '<div style="font-size:11px; color:#475569; margin-top:4px;">' + esc(jsonTxt) + updTxt + '</div>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="ss-policy-grid">' +
+                    '<label class="ss-policy-opt ' + (!reqPin ? 'is-selected' : '') + '">' +
+                        '<input type="radio" name="ss1UrlModeRadio" value="open"' + (!reqPin ? ' checked' : '') + '> ' +
+                        '<span><b>Tanpa PIN</b> &mdash; 1 URL langsung terbuka; Pencatat mengisi Nama &amp; Unit manual.</span>' +
+                    '</label>' +
+                    '<label class="ss-policy-opt ' + (reqPin ? 'is-selected' : '') + '">' +
+                        '<input type="radio" name="ss1UrlModeRadio" value="pin"' + (reqPin ? ' checked' : '') + '> ' +
+                        '<span><b>Wajib PIN (AES-256-GCM)</b> &mdash; 1 URL menampilkan Gerbang PIN; JSON polos dihapus &amp; Pencatat dikunci.</span>' +
+                    '</label>' +
+                '</div>' +
+                '<div class="ss-policy-controls">' +
+                    '<label style="font-size:12px; font-weight:700; color:#334155;">PIN Akses 1-URL SATUSEHAT:</label>' +
+                    '<div style="display:inline-flex; align-items:center; gap:5px;">' +
+                        '<input type="password" id="ssPolicyPinInp" class="form-ctrl" style="width:140px; letter-spacing:2px; font-weight:700;" value="' + esc(currentPin) + '" maxlength="20" placeholder="Min 4 karakter">' +
+                        '<button type="button" id="ssPolicyTogglePinVis" class="btn btn-sm btn-outline">Lihat</button>' +
+                    '</div>' +
+                    '<span style="font-size:11px; color:#64748b;">(Master PIN pemilik juga tetap dapat membuka brankas ini.)</span>' +
+                '</div>' +
+                '<div class="ss-policy-actions">' +
+                    '<button type="button" id="ssPolicySaveLocalBtn" class="btn btn-sm btn-primary"' + (canSaveLocalOrRemote ? '' : ' disabled') + '>' +
+                        (STATE.backend && STATE.backend.mode === 'apps_script' ? 'Simpan Mode via Apps Script' : 'Simpan Mode Lokal') +
+                    '</button>' +
+                    (isLocal && STATE.backend && STATE.backend.mode === 'local_php'
+                        ? '<button type="button" id="ssPolicySavePushBtn" class="btn btn-sm btn-success">Simpan &amp; Push ke GitHub Pages</button>'
+                        : '') +
+                    '<span id="ssPolicyStatusMsg" style="font-size:12px; color:#334155;"></span>' +
+                '</div>' +
+                (!canSaveLocalOrRemote
+                    ? '<div class="alert-info" style="margin-top:8px; font-size:11.5px;">Saat dibuka dari GitHub Pages tanpa Google Apps Script, ubah mode lewat Portal Lokal (<code>http://localhost/test_simrs_rdg/</code>) lalu klik <b>Simpan &amp; Push ke GitHub Pages</b> agar penghapusan/pemulihan JSON terenkripsi sinkron ke internet.</div>'
+                    : '<div style="font-size:11px; color:#475569; margin-top:6px;">Catatan: Saat dibuka di dalam iframe Portal Terpadu yang sudah login, <code>simrs-satusehat</code> terbuka otomatis tanpa meminta PIN ulang dan Pencatat terkunci ke identitas login Portal.</div>') +
+            '</div>';
+
+        const pinInp = $('ssPolicyPinInp');
+        const visBtn = $('ssPolicyTogglePinVis');
+        if (visBtn && pinInp) {
+            visBtn.addEventListener('click', () => {
+                const isPwd = pinInp.type === 'password';
+                pinInp.type = isPwd ? 'text' : 'password';
+                visBtn.textContent = isPwd ? 'Sembunyi' : 'Lihat';
+            });
+        }
+
+        const runSave = (doPush) => {
+            const checked = host.querySelector('input[name="ss1UrlModeRadio"]:checked');
+            const chosenMode = checked ? checked.value : curMode;
+            const enteredPin = pinInp ? pinInp.value.trim() : '';
+            const msgEl = $('ssPolicyStatusMsg');
+            const bLocal = $('ssPolicySaveLocalBtn');
+            const bPush = $('ssPolicySavePushBtn');
+            if (chosenMode === 'pin' && enteredPin.length < 4) {
+                if (msgEl) msgEl.innerHTML = '<span style="color:#b91c1c; font-weight:700;">PIN minimal 4 karakter (disarankan 6 digit).</span>';
+                return;
+            }
+            if (bLocal) bLocal.disabled = true;
+            if (bPush) bPush.disabled = true;
+            if (msgEl) msgEl.textContent = doPush ? 'Menyimpan mode & mem-push repo simrs-satusehat...' : 'Menyimpan pengaturan & membangun ulang artefak...';
+
+            STATE.backend.setSatusehatPolicy({
+                access_mode: chosenMode,
+                satusehat_pin: enteredPin,
+                do_push: Boolean(doPush),
+                updated_by: getEffectivePortalIdentity().name
+            }).then((res) => {
+                if (!res || !res.ok) {
+                    if (msgEl) msgEl.innerHTML = '<span style="color:#b91c1c; font-weight:700;">Gagal: ' + esc((res && res.error) || 'Kesalahan server') + '</span>';
+                    if (bLocal) bLocal.disabled = false;
+                    if (bPush) bPush.disabled = false;
+                    return;
+                }
+                STATE.satusehatPolicy = res;
+                if (STATE.master && STATE.master.meta) {
+                    STATE.master.meta.satusehat_mode = res.access_mode;
+                    if (enteredPin) STATE.master.meta.satusehat_pin = enteredPin;
+                }
+                renderSatusehatPolicyHost(host, area, activeMod, activeUrl);
+                const newMsg = $('ssPolicyStatusMsg');
+                if (newMsg) {
+                    const pushInfo = doPush
+                        ? (res.push_ok ? ' &bull; GitHub Pages DIPUSH!' : (' &bull; Push: ' + esc(res.push_error || res.push_msg || 'selesai')))
+                        : '';
+                    newMsg.innerHTML = '<span style="color:#166534; font-weight:700;">\u2714 Tersimpan: ' + (res.require_pin ? 'Wajib PIN' : 'Tanpa PIN') + pushInfo + '</span>';
+                }
+                const fullBtn = $('btnUatOpenFullDirect');
+                if (fullBtn && activeMod && activeMod.supports_pin_option) {
+                    fullBtn.textContent = 'Buka Layar Penuh (' + (res.require_pin ? '1-URL Wajib PIN' : 'Langsung Tanpa PIN') + ')';
+                }
+                const frame = $('uatEmbedIframe');
+                if (frame && activeUrl) {
+                    frame.src = activeUrl + (activeUrl.indexOf('?') === -1 ? '?' : '&') + '_pv=' + Date.now();
+                }
+            }).catch((err) => {
+                if (msgEl) msgEl.innerHTML = '<span style="color:#b91c1c; font-weight:700;">Error: ' + esc(err && err.message ? err.message : String(err)) + '</span>';
+                if (bLocal) bLocal.disabled = false;
+                if (bPush) bPush.disabled = false;
+            });
+        };
+
+        if ($('ssPolicySaveLocalBtn')) {
+            $('ssPolicySaveLocalBtn').addEventListener('click', () => runSave(false));
+        }
+        if ($('ssPolicySavePushBtn')) {
+            $('ssPolicySavePushBtn').addEventListener('click', () => runSave(true));
+        }
+    }
+
+    function setupUatIframeAndPolicyPanel(area, activeMod, activeUrl, readOnly) {
+        const frame = $('uatEmbedIframe');
+        if (frame) {
+            frame.addEventListener('load', () => sendAuthToSatusehatIframe(frame));
+            if (frame.contentWindow) sendAuthToSatusehatIframe(frame);
+        }
+        if (readOnly || !activeMod || activeMod.id !== 'simrs-satusehat') return;
+        const host = $('ssPolicyHost');
+        if (!host) return;
+        renderSatusehatPolicyHost(host, area, activeMod, activeUrl);
+        if (STATE.backend && typeof STATE.backend.getSatusehatPolicy === 'function') {
+            STATE.backend.getSatusehatPolicy().then((pol) => {
+                if (pol && pol.ok !== undefined) {
+                    STATE.satusehatPolicy = pol;
+                    if (document.body.contains(host)) {
+                        renderSatusehatPolicyHost(host, area, activeMod, activeUrl);
+                        const fullBtn = $('btnUatOpenFullDirect');
+                        if (fullBtn && activeMod.supports_pin_option) {
+                            fullBtn.textContent = 'Buka Layar Penuh (' + (pol.require_pin ? '1-URL Wajib PIN' : 'Langsung Tanpa PIN') + ')';
+                        }
+                    }
+                }
+            }).catch(() => {});
+        }
+    }
+
     function pickBestUrl(item) {
         if (!item) return '';
         return isLocalEnv() ? (item.local_url || item.online_url) : (item.online_url || item.local_url);
+    }
+
+    function pickDirectUrl(item, forceOnline) {
+        if (!item) return '';
+        const wantOnline = (typeof forceOnline === 'boolean') ? forceOnline : !isLocalEnv();
+        const loc = item.direct_local_url || String(item.local_url || '').replace(/\?embed=1$/, '');
+        const onl = item.direct_online_url || String(item.online_url || '').replace(/\?embed=1$/, '');
+        return wantOnline ? (onl || loc) : (loc || onl);
     }
 
     function getPortalBaseUrl(forceOnline) {
@@ -140,7 +370,9 @@
     function boot() {
         STATE.participant = global.PortalIdentity ? global.PortalIdentity.getSavedParticipant() : { name: '', unit: '', client_uid: '' };
         if ($('participantNameInput')) $('participantNameInput').value = STATE.participant.name || '';
-        if ($('participantUnitInput')) $('participantUnitInput').value = STATE.participant.unit || '';
+        if ($('participantUnitInput')) {
+            $('participantUnitInput').value = (STATE.participant.unit && STATE.participant.unit !== 'test_simrs_rdg') ? STATE.participant.unit : '';
+        }
 
         const showParticipantGateFields = (show) => {
             const box = $('gateParticipantFields');
@@ -236,6 +468,60 @@
         $('shareModal').addEventListener('click', (e) => {
             if (e.target === $('shareModal')) closeShareModal();
         });
+
+        const topBtn = $('btnBackToTop');
+        if (topBtn) {
+            const syncTopBtn = () => {
+                topBtn.classList.toggle('is-visible', (global.scrollY || document.documentElement.scrollTop || 0) > 240);
+            };
+            global.addEventListener('scroll', syncTopBtn, { passive: true });
+            topBtn.addEventListener('click', () => {
+                global.scrollTo({ top: 0, behavior: 'smooth' });
+            });
+            syncTopBtn();
+        }
+
+        const sideEl = $('appSidebar');
+        const topbarEl = $('mainTopbar');
+        const sideBtn = $('btnMobSidebarToggle');
+        const topToggleBtn = $('btnMobTopbarToggle');
+        let mobSideExp = true;
+        let mobTopExp = true;
+        try {
+            if (sessionStorage.getItem('rdg_mob_sidebar_exp') === '0') mobSideExp = false;
+            if (sessionStorage.getItem('rdg_mob_topbar_exp') === '0') mobTopExp = false;
+        } catch (e) {}
+        const syncMobChrome = () => {
+            const isMob = global.innerWidth <= 860;
+            if (sideEl && sideBtn) {
+                const cSide = isMob && !mobSideExp;
+                sideEl.classList.toggle('is-mob-collapsed', cSide);
+                sideBtn.setAttribute('aria-expanded', cSide ? 'false' : 'true');
+                sideBtn.innerHTML = cSide ? '&#9776; Menu' : '&#9652; Ringkas Menu';
+            }
+            if (topbarEl && topToggleBtn) {
+                const cTop = isMob && !mobTopExp;
+                topbarEl.classList.toggle('is-mob-collapsed', cTop);
+                topToggleBtn.setAttribute('aria-expanded', cTop ? 'false' : 'true');
+                topToggleBtn.innerHTML = cTop ? '&#9662; Alat' : '&#9652; Ringkas Alat';
+            }
+        };
+        if (sideBtn) {
+            sideBtn.addEventListener('click', () => {
+                mobSideExp = !mobSideExp;
+                try { sessionStorage.setItem('rdg_mob_sidebar_exp', mobSideExp ? '1' : '0'); } catch (e) {}
+                syncMobChrome();
+            });
+        }
+        if (topToggleBtn) {
+            topToggleBtn.addEventListener('click', () => {
+                mobTopExp = !mobTopExp;
+                try { sessionStorage.setItem('rdg_mob_topbar_exp', mobTopExp ? '1' : '0'); } catch (e) {}
+                syncMobChrome();
+            });
+        }
+        global.addEventListener('resize', syncMobChrome, { passive: true });
+        syncMobChrome();
     }
 
     function enterOwnerMode(pin, masterObj) {
@@ -291,14 +577,23 @@
         STATE.pin = pin;
         STATE.shareRow = shareRow;
         STATE.sharePkg = pkg;
+        const allowAnn = !(pkg.options && pkg.options.allow_participant_annotations === false);
         STATE.konfLampiran = (pkg.options && pkg.options.lampiran) ? pkg.options.lampiran : 'off';
         STATE.showHl = !(pkg.options && pkg.options.include_highlights === false);
-        STATE.showNotes = STATE.showHl;
+        STATE.showSelfHl = true;
         STATE.showOtherHl = true;
+        STATE.showNotes = Boolean(allowAnn || STATE.showHl);
         STATE.showSs = !(pkg.options && pkg.options.include_ss === false);
+        STATE.showLampiran = Boolean(STATE.showSs || pkg.lampiran_krs09);
+        STATE.showPenjelasan = true;
+        STATE.audienceMode = 'nonteknis'; // Default Manajemen untuk Penerima Share
+        applyAudienceBodyClasses();
         document.body.classList.toggle('sb-hl-hidden', !STATE.showHl);
-        document.body.classList.toggle('sb-notes-hidden', !STATE.showNotes);
+        document.body.classList.toggle('sb-self-hl-hidden', !STATE.showSelfHl);
         document.body.classList.toggle('sb-other-hl-hidden', !STATE.showOtherHl);
+        document.body.classList.toggle('sb-notes-hidden', !STATE.showNotes);
+        document.body.classList.toggle('sb-lampiran-hidden', !STATE.showLampiran);
+        document.body.classList.toggle('sb-penjelasan-hidden', !STATE.showPenjelasan);
         document.body.classList.toggle('sb-ss-hidden', !STATE.showSs);
 
         $('gateView').classList.add('hidden');
@@ -318,12 +613,15 @@
             const ownerSeeds = (pkg.highlights || []).map((h) => Object.assign({}, h, {
                 is_locked: true,
                 is_owner_seed: true,
+                is_other_participant: true,
                 author_label: 'Tim Pengembang / Pemilik'
             }));
             const partHls = STATE.shareAnnotations
                 .filter((a) => a.ann_type !== 'comment')
                 .map((a) => {
-                    const isMine = (a.client_uid && a.client_uid === myUid);
+                    const isMine = (global.PortalIdentity && typeof global.PortalIdentity.isSameParticipant === 'function')
+                        ? global.PortalIdentity.isSameParticipant(a, STATE.participant)
+                        : Boolean(a.client_uid && a.client_uid === myUid);
                     return Object.assign({}, a, {
                         id_highlight: a.ann_uid || a.id_highlight,
                         is_locked: !isMine,
@@ -344,6 +642,11 @@
         STATE.mediaVault = null;
         STATE.mediaPromise = null;
         STATE.sharePkg = null;
+        document.body.classList.remove(
+            'sb-hl-hidden', 'sb-self-hl-hidden', 'sb-other-hl-hidden',
+            'sb-notes-hidden', 'sb-lampiran-hidden', 'sb-penjelasan-hidden',
+            'sb-ss-hidden', 'sb-aud-nonteknis', 'sb-aud-teknis'
+        );
         $('pinInput').value = '';
         $('appShell').classList.add('hidden');
         $('gateView').classList.remove('hidden');
@@ -359,11 +662,11 @@
             { section: 'Dokumen Audit & DevHub' },
             { id: 'konfirmasi_rs', label: '1. Daftar Konfirmasi RS', badge: c.konfirmasi || 0 },
             { id: 'temuan',        label: '2. Temuan DevHub', badge: c.temuan || 0 },
-            { id: 'keputusan',     label: '3. Log Keputusan ADR', badge: c.keputusan || 0 },
+            { id: 'keputusan',     label: '3. Progres & Keputusan ADR', badge: ((c.progres || 0) + (c.keputusan || 0)) },
             { id: 'laporan',       label: '4. Pusat Laporan Audit', badge: c.laporan || 0 },
             { section: 'Portal Klinis & Uji Coba' },
             { id: 'sak_3s',        label: '5. Website SAK 3S PPNI', badge: '149' },
-            { id: 'uat',           label: '6. Pusat Uji Coba UAT', badge: c.uat || 0 },
+            { id: 'uat',           label: '6. Portal SATUSEHAT & UAT', badge: c.uat || 0 },
             { section: 'Distribusi & Cloud' },
             { id: 'log_share',     label: 'Riwayat & Log Share', badge: '' },
             { id: 'settings',      label: 'Pengaturan Cloud Sync', badge: '' }
@@ -386,18 +689,20 @@
         STATE.activeReportPreview = null;
         renderSidebar();
         destroyHighlighter();
+        applyAudienceBodyClasses();
+        document.body.classList.remove('sb-self-hl-hidden', 'sb-other-hl-hidden', 'sb-lampiran-hidden', 'sb-penjelasan-hidden');
         document.body.classList.toggle('sb-hl-hidden', !STATE.showHl);
         document.body.classList.toggle('sb-notes-hidden', !STATE.showNotes);
         document.body.classList.toggle('sb-ss-hidden', !STATE.showSs);
 
         const titles = {
             dashboard: ['Dashboard & Pencarian Global', 'Ringkasan seluruh data SIMRS RSJD Lampung (terenkripsi AES-256-GCM)'],
-            konfirmasi_rs: ['1. Daftar Konfirmasi RS & Lampiran KRS-09', 'Stabilo + Catatan aktif • Dukung cetak 1 item / halaman'],
-            temuan: ['2. Temuan Permasalahan DevHub', 'Audit bug, temuan lintas unit, rencana & status eksekusi'],
-            keputusan: ['3. Log Keputusan & Alasan Perubahan (WHY / ADR)', 'Catatan arsitektur & dampak keputusan'],
+            konfirmasi_rs: ['1. Daftar Konfirmasi RS (Pertanyaan Manajemen & Unit)', 'Penjelasan Non-Teknis + Teknis • Gambar SS 0 PII • Stabilo + Catatan'],
+            temuan: ['2. Temuan Permasalahan DevHub', 'Penjelasan Non-Teknis + Teknis • Bukti SS 0 PII • Stabilo + Intisari'],
+            keputusan: ['3. Progres Pekerjaan & Keputusan Perubahan (WHY / ADR)', 'Progres roadmap nyata + Log ADR dengan pemisahan Non-Teknis & Teknis'],
             laporan: ['4. Pusat Laporan Audit & Pengujian', 'Laporan HTML terenkripsi per berkas (0 PII)'],
             sak_3s: ['5. Website Standar Asuhan Keperawatan (SAK 3S PPNI)', 'Katalog 149 Diagnosis SDKI, SLKI, & SIKI'],
-            uat: ['6. Pusat Uji Coba UAT (Extensible)', 'CPPT Perawat + Modul Uji Coba Lintas Unit'],
+            uat: ['6. Portal SATUSEHAT & Pusat UAT (Extensible)', 'Web Mandiri SATUSEHAT (Tanpa PIN / Terintegrasi Portal) + Modul UAT'],
             log_share: ['Riwayat & Log Distribusi Share', 'Audit trail lengkap: waktu, menu, item terpilih, penerima, link & PIN 6 digit'],
             settings: ['Pengaturan Sinkronisasi Cloud & Stabilo', 'Konfigurasi Google Apps Script untuk Stabilo + Share Lintas Perangkat']
         };
@@ -435,6 +740,7 @@
             initiallyVisible: STATE.showHl,
             initiallyNotesVisible: STATE.showNotes,
             initiallyOthersVisible: STATE.showOtherHl,
+            initiallySelfVisible: STATE.showSelfHl,
             storageAdapter: adapter
         }, ext);
         if (adapter) {
@@ -453,7 +759,14 @@
                         is_locked: false
                     });
                     STATE.highlights.push(rec);
-                    if (STATE.role === 'recipient') STATE.shareAnnotations.push(Object.assign({}, rec, { client_uid: STATE.participant.client_uid, ann_type: 'highlight' }));
+                    if (STATE.role === 'recipient') {
+                        STATE.shareAnnotations.push(Object.assign({}, rec, {
+                            client_uid: STATE.participant.client_uid,
+                            participant_name: STATE.participant.name,
+                            participant_unit: STATE.participant.unit,
+                            ann_type: 'highlight'
+                        }));
+                    }
                 }
                 return res;
             });
@@ -521,6 +834,10 @@
                 const hay = (t.nama_temuan + ' ' + t.modul_terkait + ' ' + (t.detail_masalah || '')).toLowerCase();
                 if (hay.includes(q)) hits.push({ menu: 'temuan', badge: 'Temuan', code: '#' + t.id_temuan, title: t.nama_temuan });
             });
+            (STATE.master.progres || []).forEach((p) => {
+                const hay = (p.kode_progres + ' ' + p.judul_progres + ' ' + p.modul_terkait + ' ' + (p.intisari_kesimpulan || '')).toLowerCase();
+                if (hay.includes(q)) hits.push({ menu: 'keputusan', badge: 'Progres', code: p.kode_progres, title: p.judul_progres });
+            });
             (STATE.master.keputusan || []).forEach((a) => {
                 const hay = (a.kode_keputusan + ' ' + a.judul_keputusan + ' ' + a.modul_terkait).toLowerCase();
                 if (hay.includes(q)) hits.push({ menu: 'keputusan', badge: 'ADR', code: a.kode_keputusan, title: a.judul_keputusan });
@@ -540,14 +857,49 @@
             searchHtml += '</div>';
         }
 
+        if (!STATE.satusehatPolicy && STATE.backend && typeof STATE.backend.getSatusehatPolicy === 'function') {
+            STATE.backend.getSatusehatPolicy().then((pol) => {
+                STATE.satusehatPolicy = pol || { ok: true, access_mode: 'open', require_pin: false };
+                const badgeEl = $('dashSsPolicyBadge');
+                const linkEl = $('btnDashDirectSatusehatLink');
+                const reqPin = Boolean(STATE.satusehatPolicy.require_pin || STATE.satusehatPolicy.access_mode === 'pin');
+                if (badgeEl) {
+                    badgeEl.className = 'badge ' + (reqPin ? 'badge-sedang' : 'badge-ok');
+                    badgeEl.textContent = reqPin ? '\uD83D\uDD12 Akses Web SATUSEHAT (1-URL): Wajib PIN' : '\uD83D\uDD13 Akses Web SATUSEHAT (1-URL): Tanpa PIN';
+                }
+                if (linkEl) {
+                    linkEl.textContent = reqPin ? 'Buka Web 1-URL (Wajib PIN)' : 'Buka Web Langsung (Tanpa PIN)';
+                }
+            }).catch(() => {});
+        }
+        const satMod = (STATE.master.uat_modules || []).find((u) => u.id === 'simrs-satusehat');
+        const satDirectUrl = satMod ? pickDirectUrl(satMod) : 'http://localhost/simrs-satusehat/';
+
         area.innerHTML =
             '<div class="kpi-grid">' +
-                '<div class="kpi-card" data-jump-menu="konfirmasi_rs"><div class="kpi-num">' + esc(c.konfirmasi || 0) + '</div><div class="kpi-lbl">1. Konfirmasi RS</div><div class="kpi-sub">Termasuk Lampiran KRS-09 &amp; ' + esc(c.media_ss || 0) + ' SS</div></div>' +
-                '<div class="kpi-card" data-jump-menu="temuan"><div class="kpi-num">' + esc(c.temuan || 0) + '</div><div class="kpi-lbl">2. Temuan DevHub</div><div class="kpi-sub">Semua temuan &amp; status perbaikan</div></div>' +
-                '<div class="kpi-card" data-jump-menu="keputusan"><div class="kpi-num">' + esc(c.keputusan || 0) + '</div><div class="kpi-lbl">3. Keputusan WHY/ADR</div><div class="kpi-sub">Riwayat keputusan arsitektur</div></div>' +
+                '<div class="kpi-card" data-jump-menu="konfirmasi_rs"><div class="kpi-num">' + esc(c.konfirmasi || 0) + '</div><div class="kpi-lbl">1. Pertanyaan / Konfirmasi RS</div><div class="kpi-sub">Termasuk KRS-09 &amp; Non-Teknis/Teknis</div></div>' +
+                '<div class="kpi-card" data-jump-menu="temuan"><div class="kpi-num">' + esc(c.temuan || 0) + '</div><div class="kpi-lbl">2. Temuan DevHub</div><div class="kpi-sub">' + esc(c.media_ss || 0) + ' Gambar SS &amp; Stabilo Aktif</div></div>' +
+                '<div class="kpi-card" data-jump-menu="keputusan"><div class="kpi-num">' + esc((c.progres || 0) + ' / ' + (c.keputusan || 0)) + '</div><div class="kpi-lbl">3. Progres &amp; Keputusan</div><div class="kpi-sub">' + esc(c.progres || 0) + ' Progres Kerja + ' + esc(c.keputusan || 0) + ' ADR</div></div>' +
                 '<div class="kpi-card" data-jump-menu="laporan"><div class="kpi-num">' + esc(c.laporan || 0) + '</div><div class="kpi-lbl">4. Laporan Audit (0 PII)</div><div class="kpi-sub">Terenkripsi per berkas</div></div>' +
                 '<div class="kpi-card" data-jump-menu="sak_3s"><div class="kpi-num">149</div><div class="kpi-lbl">5. Website SAK 3S</div><div class="kpi-sub">SDKI (41 Jiwa + 108 Fisik)</div></div>' +
-                '<div class="kpi-card" data-jump-menu="uat"><div class="kpi-num">' + esc(c.uat || 0) + '</div><div class="kpi-lbl">6. Pusat Uji Coba UAT</div><div class="kpi-sub">CPPT Perawat + Lab + SSO</div></div>' +
+                '<div class="kpi-card" data-jump-menu="uat"><div class="kpi-num">' + esc(c.uat || 0) + '</div><div class="kpi-lbl">6. Portal SATUSEHAT &amp; UAT</div><div class="kpi-sub">Web SATUSEHAT + CPPT + Lab + SSO</div></div>' +
+            '</div>' +
+            '<div class="panel-card" style="border-left:5px solid #0f766e; background:linear-gradient(135deg,#ffffff 0%,#f0fdfa 100%);">' +
+                '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">' +
+                    '<div><div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:2px;">' +
+                        '<b style="color:#0f766e; font-size:14px;">Portal Khusus Progres &amp; Kepatuhan SATUSEHAT (SE RS.01.04/D/8399/2026)</b>' +
+                        '<span id="dashSsPolicyBadge" class="badge ' + (STATE.satusehatPolicy && STATE.satusehatPolicy.require_pin ? 'badge-sedang' : 'badge-ok') + '">' +
+                            (STATE.satusehatPolicy && STATE.satusehatPolicy.require_pin ? '\uD83D\uDD12 Akses Web SATUSEHAT (1-URL): Wajib PIN' : '\uD83D\uDD13 Akses Web SATUSEHAT (1-URL): Tanpa PIN') +
+                        '</span></div>' +
+                    '<div style="font-size:12px; color:#475569;">Web Portal tetap memakai PIN. Pengaturan <b>Tanpa PIN / Wajib PIN</b> berlaku khusus untuk akses langsung 1-URL menu <b>Web SATUSEHAT</b> di dalam Menu 6.</div></div>' +
+                    '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+                        '<button type="button" id="btnDashOpenSatusehatPortal" class="btn btn-sm btn-primary">Buka di Portal</button>' +
+                        '<a id="btnDashDirectSatusehatLink" href="' + esc(satDirectUrl) + '" target="_blank" rel="noopener" class="btn btn-sm btn-success">' +
+                            (STATE.satusehatPolicy && STATE.satusehatPolicy.require_pin ? 'Buka Web 1-URL (Wajib PIN)' : 'Buka Web Langsung (Tanpa PIN)') +
+                        '</a>' +
+                        '<button type="button" id="btnDashShareSatusehat" class="btn btn-sm btn-outline">Bagikan (Opsi PIN / 1-URL)</button>' +
+                    '</div>' +
+                '</div>' +
             '</div>' +
             '<div class="panel-card">' +
                 '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">' +
@@ -571,6 +923,19 @@
             }
         });
         $('btnDashShare').addEventListener('click', () => openShareBuilderModal(1));
+        if ($('btnDashOpenSatusehatPortal')) {
+            $('btnDashOpenSatusehatPortal').addEventListener('click', () => {
+                STATE.activeUatId = 'simrs-satusehat';
+                navigate('uat');
+            });
+        }
+        if ($('btnDashShareSatusehat')) {
+            $('btnDashShareSatusehat').addEventListener('click', () => {
+                STATE.selectedForShare.uat.clear();
+                STATE.selectedForShare.uat.add('simrs-satusehat');
+                openShareBuilderModal(6);
+            });
+        }
         area.querySelectorAll('[data-jump-menu]').forEach((el) => {
             el.addEventListener('click', (e) => {
                 e.preventDefault();
@@ -579,26 +944,130 @@
         });
     }
 
+    // ---- Shared Dual-Audience, Media SS & Intisari Helpers (DRY OOP - Rule #11) ----
+    function applyAudienceBodyClasses() {
+        document.body.classList.toggle('sb-aud-nonteknis', STATE.audienceMode === 'nonteknis');
+        document.body.classList.toggle('sb-aud-teknis', STATE.audienceMode === 'teknis');
+    }
+
+    function buildMediaMapFromVault(vault) {
+        const byScope = {};
+        const meta = (STATE.master && STATE.master.media_meta) || {};
+        const itemsMap = (vault && vault.items) || {};
+        Object.keys(meta).forEach((sc) => {
+            byScope[sc] = meta[sc].map((m) => Object.assign({}, m, itemsMap[m.id_media] || {}));
+        });
+        return byScope;
+    }
+
+    function renderMediaGalleryHtml(scopeCode, audiensAllowed, mediaMap, extraCls, titlePrefix) {
+        const list = (mediaMap && mediaMap[scopeCode]) ? mediaMap[scopeCode] : [];
+        const allowed = Array.isArray(audiensAllowed) ? audiensAllowed : [audiensAllowed];
+        const filtered = list.filter((m) => allowed.includes(m.audiens || 'umum'));
+        if (!filtered.length) return '';
+        let out = '<div class="ss-gallery ' + (extraCls || '') + '">' +
+            '<div style="font-weight:700; margin-bottom:5px; font-size:9.5pt;">' +
+            esc(titlePrefix || 'Gambar Pendukung / Bukti Visual (0 PII)') + ' (' + filtered.length + ' Tangkapan Layar):</div>';
+        filtered.forEach((m) => {
+            const src = m.data_uri || '';
+            out += '<div style="margin-bottom:8px;">' +
+                (src ? '<img class="ss-img" src="' + src + '" alt="' + esc(m.judul_gambar) + '">' : '<div class="alert-info">Memuat gambar SS terenkripsi...</div>') +
+                '<div class="ss-caption"><b>' + esc(m.judul_gambar) + '</b> &mdash; ' + esc(m.keterangan_gambar) + '</div></div>';
+        });
+        out += '</div>';
+        return out;
+    }
+
+    function renderDualAudienceHtml(it, scopeCode, mediaMap) {
+        let out = '';
+        if (it.intisari_html) {
+            out += '<div class="intisari-box" data-hl-scope="' + esc(scopeCode) + '" data-hl-section="intisari">' +
+                '<div class="intisari-title">Intisari / Kesimpulan</div>' +
+                '<div class="detail-body">' + it.intisari_html + '</div></div>';
+        }
+        const ssNon = renderMediaGalleryHtml(scopeCode, 'non_teknis', mediaMap, 'ss-nonteknis', 'Gambar SS Pendukung Manajemen (0 PII)');
+        if (it.non_teknis_html || ssNon) {
+            out += '<div class="dual-box dual-box-nonteknis" data-hl-scope="' + esc(scopeCode) + '" data-hl-section="non_teknis">' +
+                '<div class="dual-box-title"><span>1. Penjelasan Non-Teknis (Untuk Pihak Manajemen / Orang Awam)</span><span class="aud-tag aud-tag-mgmt">Bahasa Manajemen</span></div>' +
+                (it.non_teknis_html ? '<div class="detail-body">' + it.non_teknis_html + '</div>' : '') +
+                ssNon +
+                '</div>';
+        }
+        const ssTek = renderMediaGalleryHtml(scopeCode, 'teknis', mediaMap, 'ss-teknis', 'Gambar SS Bukti Teknis & Sistem (0 PII)');
+        if (it.teknis_html || ssTek) {
+            out += '<div class="dual-box dual-box-teknis" data-hl-scope="' + esc(scopeCode) + '" data-hl-section="teknis">' +
+                '<div class="dual-box-title"><span>2. Penjelasan Teknis &amp; Bukti Menyeluruh (Untuk Tim IT / Programmer)</span><span class="aud-tag aud-tag-tech">Detail &amp; Bukti Teknis</span></div>' +
+                (it.teknis_html ? '<div class="detail-body">' + it.teknis_html + '</div>' : '') +
+                ssTek +
+                '</div>';
+        }
+        return out;
+    }
+
+    function buildAudienceButtonsHtml() {
+        return '<span style="border-left:1px solid #475569; height:18px; margin:0 2px;"></span>' +
+            '<button type="button" class="btn btn-sm btn-dark btn-aud-mode' + (STATE.audienceMode === 'all' ? ' active' : '') + '" data-aud="all">Semua (Manajemen + IT)</button>' +
+            '<button type="button" class="btn btn-sm btn-dark btn-aud-mode' + (STATE.audienceMode === 'nonteknis' ? ' active' : '') + '" data-aud="nonteknis">Khusus Manajemen (Non-Teknis)</button>' +
+            '<button type="button" class="btn btn-sm btn-dark btn-aud-mode' + (STATE.audienceMode === 'teknis' ? ' active' : '') + '" data-aud="teknis">Khusus Tim IT (Teknis)</button>';
+    }
+
+    function bindCommonToolbarEvents(area) {
+        area.querySelectorAll('.btn-aud-mode[data-aud]').forEach((b) => {
+            b.addEventListener('click', () => {
+                STATE.audienceMode = b.getAttribute('data-aud') || 'all';
+                applyAudienceBodyClasses();
+                area.querySelectorAll('.btn-aud-mode[data-aud]').forEach((x) => {
+                    x.classList.toggle('active', x.getAttribute('data-aud') === STATE.audienceMode);
+                });
+            });
+        });
+        const btnSs = $('btnToggleShowSs');
+        if (btnSs) {
+            btnSs.addEventListener('click', () => {
+                STATE.showSs = !STATE.showSs;
+                document.body.classList.toggle('sb-ss-hidden', !STATE.showSs);
+                btnSs.classList.toggle('active', STATE.showSs);
+                btnSs.textContent = STATE.showSs ? 'Gambar SS: Tampil' : 'Gambar SS: Sembunyi';
+            });
+        }
+    }
+
+    function bindCardCollapseEvents(area) {
+        area.querySelectorAll('[data-collapse-card]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const card = btn.closest('.portal-doc-card');
+                if (!card) return;
+                const isCollapsed = card.classList.toggle('is-collapsed');
+                btn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+                btn.textContent = isCollapsed ? '+ Tampilkan' : '− Sembunyikan';
+            });
+        });
+        const allBtn = area.querySelector('[data-toggle-all-cards]');
+        if (allBtn) {
+            allBtn.addEventListener('click', () => {
+                const cards = Array.from(area.querySelectorAll('.portal-doc-card'));
+                const anyExpanded = cards.some((c) => !c.classList.contains('is-collapsed'));
+                cards.forEach((c) => {
+                    c.classList.toggle('is-collapsed', anyExpanded);
+                    const b = c.querySelector('[data-collapse-card]');
+                    if (b) {
+                        b.setAttribute('aria-expanded', anyExpanded ? 'false' : 'true');
+                        b.textContent = anyExpanded ? '+ Tampilkan' : '− Sembunyikan';
+                    }
+                });
+                allBtn.textContent = anyExpanded ? '+ Tampilkan Semua' : '− Sembunyikan Semua';
+            });
+        }
+    }
+
     // ---- MENU 1: Konfirmasi RS ----
     function buildKonfirmasiCardHtml(it, idx, total, mediaMap, allowCheck, readOnly) {
         const sc = String(it.kode_konfirmasi || '').toUpperCase();
         const isChecked = STATE.selectedForShare.konfirmasi_rs.has(sc);
         const prio = String(it.prioritas || 'Sedang');
         const prioCls = prio.toLowerCase() === 'tinggi' ? 'badge-tinggi' : (prio.toLowerCase() === 'rendah' ? 'badge-rendah' : 'badge-sedang');
-        const mediaList = (mediaMap && mediaMap[sc]) ? mediaMap[sc] : [];
-        const hasSs = mediaList.length > 0;
-
-        let ssHtml = '';
-        if (hasSs) {
-            ssHtml = '<div class="ss-gallery"><div style="font-weight:700; margin-bottom:5px; font-size:9.5pt;">Gambar Pendukung (0 PII — ' + mediaList.length + ' Tangkapan Layar):</div>';
-            mediaList.forEach((m) => {
-                const src = m.data_uri || '';
-                ssHtml += '<div style="margin-bottom:8px;">'
-                    + (src ? '<img class="ss-img" src="' + src + '" alt="' + esc(m.judul_gambar) + '">' : '<div class="alert-info">Memuat gambar SS terenkripsi...</div>')
-                    + '<div class="ss-caption"><b>' + esc(m.judul_gambar) + '</b> &mdash; ' + esc(m.keterangan_gambar) + '</div></div>';
-            });
-            ssHtml += '</div>';
-        }
+        const dualHtml = renderDualAudienceHtml(it, sc, mediaMap);
+        const ssUmumHtml = renderMediaGalleryHtml(sc, 'umum', mediaMap, '', 'Gambar Pendukung (0 PII)');
 
         return '<div class="portal-doc-card' + (idx < total - 1 ? ' page-after' : '') + (isChecked ? ' selected-share' : '') + '">' +
             '<div class="card-head">' +
@@ -606,23 +1075,28 @@
                     (allowCheck ? '<input type="checkbox" class="share-chk no-print" data-share-id="' + esc(sc) + '"' + (isChecked ? ' checked' : '') + ' title="Pilih untuk Share">' : '') +
                     '<div><span class="kode-pill krs">' + (idx + 1) + '. ' + esc(sc) + '</span> ' + esc(it.judul_pertanyaan) + '</div>' +
                 '</div>' +
-                '<div style="display:flex; gap:5px; flex-wrap:wrap;">' +
+                '<div class="card-head-actions">' +
                     '<span class="badge ' + prioCls + '">' + esc(prio) + '</span>' +
                     '<span class="badge badge-info">' + esc(it.status_konfirmasi) + '</span>' +
+                    '<button type="button" class="btn-collapse-card no-print" data-collapse-card aria-expanded="true" title="Sembunyikan / Tampilkan Item">&minus; Sembunyikan</button>' +
                 '</div>' +
             '</div>' +
+            '<div class="card-body-collapse">' +
             '<table class="detail-grid">' +
                 '<tr><td class="detail-lbl">Unit / Pihak Tujuan:</td><td><b>' + esc(it.unit_tujuan || '-') + '</b> (<i>' + esc(it.kategori_topik || '-') + '</i>)</td></tr>' +
                 '<tr><td class="detail-lbl">Latar Belakang:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="latar_belakang">' + (it.latar_belakang_html || '') + '</td></tr>' +
-                '<tr><td class="detail-lbl">Penjelasan Teknis:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="penjelasan">' + (it.penjelasan_html || '') + '</td></tr>' +
+                '<tr class="penjelasan-row' + (dualHtml ? ' teknis-only-row' : '') + '"><td class="detail-lbl">Penjelasan Teknis Awal:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="penjelasan">' + (it.penjelasan_html || '') + '</td></tr>' +
             '</table>' +
+            dualHtml +
             '<div class="pertanyaan-box" data-hl-scope="' + esc(sc) + '" data-hl-section="pertanyaan"><b>Pertanyaan Inti untuk Pihak RS:</b>' + (it.pertanyaan_html || '') + '</div>' +
             (it.bukti_html ? '<div class="bukti-box" data-hl-scope="' + esc(sc) + '" data-hl-section="bukti"><b>Bukti Data &amp; Referensi (0 PII):</b>' + it.bukti_html + '</div>' : '') +
-            ssHtml +
+            ssUmumHtml +
             (it.jawaban_html
                 ? '<div class="jawaban-box"><b>Jawaban Pihak RS:</b> ' + it.jawaban_html + '</div>'
                 : '<div class="jawaban-kosong"><b>Catatan Hasil Rapat / Jawaban Pihak RS:</b> (Menunggu konfirmasi)</div>') +
+            '<div class="hl-notes-slot" data-hl-notes-slot="' + esc(sc) + '"></div>' +
             (readOnly ? '<div class="comments-slot" data-comments-scope="' + esc(sc) + '" data-comments-module="konfirmasi_rs"></div>' : '') +
+            '</div>' +
         '</div>';
     }
 
@@ -699,6 +1173,7 @@
                         '<button type="button" id="btnToggleStabiloMode" class="btn btn-sm btn-warn">Mode Stabilo: OFF</button>' +
                         '<span id="hlStatusBadge" class="status-pill" style="background:#0f172a; color:#86efac; border-color:#475569;">Memuat...</span>' +
                         '<button type="button" id="btnClearAllHl" class="btn btn-sm btn-danger">Hapus Semua Highlight</button>' +
+                        buildAudienceButtonsHtml() +
                     '</div>' +
                 '</div>' +
                 '<div class="filter-bar no-print">' +
@@ -717,8 +1192,11 @@
 
             area.innerHTML = toolbar +
                 '<div class="print-sheet">' +
-                    '<div class="doc-header"><h2>Daftar Pertanyaan &amp; Konfirmasi Kebijakan RS</h2>' +
+                    '<div class="doc-header"><div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">' +
+                    '<div><h2>Daftar Pertanyaan &amp; Konfirmasi Kebijakan RS</h2>' +
                     '<div class="meta-line">Cakupan: <b>' + filtered.length + ' Item</b> &bull; Versi ' + esc(STATE.meta.version || 'v1.0') + ' &bull; Data: ' + esc(STATE.master.meta.data_updated_at || '-') + '</div></div>' +
+                    (filtered.length ? '<button type="button" class="btn btn-sm btn-outline no-print" data-toggle-all-cards>&minus; Sembunyikan Semua</button>' : '') +
+                    '</div></div>' +
                     (filtered.length ? cardsHtml + lampHtml : '<p>Tidak ada item yang sesuai filter.</p>') +
                 '</div>';
 
@@ -730,12 +1208,7 @@
             });
             $('btnPrintSheet').addEventListener('click', () => global.print());
             $('btnShareSelectedKonf').addEventListener('click', () => openShareBuilderModal(1));
-            $('btnToggleShowSs').addEventListener('click', () => {
-                STATE.showSs = !STATE.showSs;
-                document.body.classList.toggle('sb-ss-hidden', !STATE.showSs);
-                $('btnToggleShowSs').classList.toggle('active', STATE.showSs);
-                $('btnToggleShowSs').textContent = STATE.showSs ? 'Gambar SS: Tampil' : 'Gambar SS: Sembunyi';
-            });
+            bindCommonToolbarEvents(area);
             $('btnToggleShowHl').addEventListener('click', () => { STATE.showHl = !STATE.showHl; });
             $('btnToggleShowNotes').addEventListener('click', () => { STATE.showNotes = !STATE.showNotes; });
 
@@ -755,44 +1228,54 @@
                 const btn = $('btnShareSelectedKonf');
                 if (btn) btn.textContent = 'Bagikan Terpilih (' + STATE.selectedForShare.konfirmasi_rs.size + ')';
             });
+            bindCardCollapseEvents(area);
             initHighlighterFor('konfirmasi_rs', false);
         };
 
-        renderInner(buildMediaMap(STATE.mediaVault));
+        renderInner(buildMediaMapFromVault(STATE.mediaVault));
         if (!STATE.mediaVault && STATE.showSs) {
             ensureMediaVault().then((v) => {
                 if (STATE.activeMenu === 'konfirmasi_rs') {
-                    renderInner(buildMediaMap(v));
+                    renderInner(buildMediaMapFromVault(v));
                 }
             });
         }
     }
 
     // ---- MENU 2: Temuan DevHub ----
-    function buildTemuanCardHtml(it, idx, total, allowCheck) {
+    function buildTemuanCardHtml(it, idx, total, mediaMap, allowCheck) {
         const sc = 'TEM-' + it.id_temuan;
         const isChecked = STATE.selectedForShare.temuan.has(String(it.id_temuan));
         const st = String(it.status_perbaikan || 'Belum');
         const stCls = st === 'Selesai' ? 'badge-ok' : (st === 'Sebagian' ? 'badge-sedang' : 'badge-tinggi');
+        const dualHtml = renderDualAudienceHtml(it, sc, mediaMap);
+        const ssUmumHtml = renderMediaGalleryHtml(sc, 'umum', mediaMap, '', 'Gambar SS Pendukung Temuan (0 PII)');
+
         return '<div class="portal-doc-card' + (idx < total - 1 ? ' page-after' : '') + (isChecked ? ' selected-share' : '') + '">' +
             '<div class="card-head">' +
                 '<div class="card-title-wrap">' +
                     (allowCheck ? '<input type="checkbox" class="share-chk no-print" data-share-id="' + esc(it.id_temuan) + '"' + (isChecked ? ' checked' : '') + '>' : '') +
                     '<div><span class="kode-pill tem">#' + esc(it.id_temuan) + '</span> ' + esc(it.nama_temuan) + '</div>' +
                 '</div>' +
-                '<div style="display:flex; gap:5px; flex-wrap:wrap;">' +
+                '<div class="card-head-actions">' +
                     '<span class="badge badge-muted">' + esc(it.asal_bug || '-') + '</span>' +
                     '<span class="badge ' + stCls + '">' + esc(st) + '</span>' +
+                    '<button type="button" class="btn-collapse-card no-print" data-collapse-card aria-expanded="true" title="Sembunyikan / Tampilkan Item">&minus; Sembunyikan</button>' +
                 '</div>' +
             '</div>' +
+            '<div class="card-body-collapse">' +
             '<table class="detail-grid">' +
                 '<tr><td class="detail-lbl">Tanggal &amp; Modul:</td><td>' + esc(it.tanggal_temuan || '-') + ' &bull; <b>' + esc(it.modul_terkait || '-') + '</b> (Prosedur: ' + esc(it.nama_prosedur || '-') + ')</td></tr>' +
-                '<tr><td class="detail-lbl">Detail Masalah:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="masalah">' + (it.masalah_html || '') + '</td></tr>' +
-                (it.penyebab_html ? '<tr><td class="detail-lbl">Akar Penyebab:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="penyebab">' + it.penyebab_html + '</td></tr>' : '') +
-                (it.rencana_html ? '<tr><td class="detail-lbl">Rencana Perbaikan:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="rencana">' + it.rencana_html + '</td></tr>' : '') +
-                (it.eksekusi_html ? '<tr><td class="detail-lbl">Hasil Eksekusi:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="eksekusi">' + it.eksekusi_html + '</td></tr>' : '') +
+                (!dualHtml ? '<tr class="penjelasan-row"><td class="detail-lbl">Detail Masalah:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="masalah">' + (it.masalah_html || '') + '</td></tr>' : '') +
+                (it.penyebab_html ? '<tr class="penjelasan-row' + (dualHtml ? ' teknis-only-row' : '') + '"><td class="detail-lbl">Akar Penyebab:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="penyebab">' + it.penyebab_html + '</td></tr>' : '') +
+                (it.rencana_html ? '<tr class="penjelasan-row' + (dualHtml ? ' teknis-only-row' : '') + '"><td class="detail-lbl">Rencana Perbaikan:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="rencana">' + it.rencana_html + '</td></tr>' : '') +
+                (it.eksekusi_html ? '<tr class="penjelasan-row' + (dualHtml ? ' teknis-only-row' : '') + '"><td class="detail-lbl">Hasil Eksekusi:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="eksekusi">' + it.eksekusi_html + '</td></tr>' : '') +
             '</table>' +
+            dualHtml +
+            ssUmumHtml +
+            '<div class="hl-notes-slot" data-hl-notes-slot="' + esc(sc) + '"></div>' +
             (STATE.role === 'recipient' ? '<div class="comments-slot" data-comments-scope="' + esc(sc) + '" data-comments-module="temuan_permasalahan"></div>' : '') +
+            '</div>' +
         '</div>';
     }
 
@@ -802,111 +1285,215 @@
         const st = STATE.filters.temuanStatus;
         const filtered = all.filter((it) => {
             if (st && it.status_perbaikan !== st) return false;
-            if (q && !(it.id_temuan + ' ' + it.nama_temuan + ' ' + it.modul_terkait + ' ' + (it.detail_masalah || '')).toLowerCase().includes(q)) return false;
+            if (q && !(it.id_temuan + ' ' + it.nama_temuan + ' ' + it.modul_terkait + ' ' + (it.detail_masalah || '') + ' ' + (it.penjelasan_non_teknis || '')).toLowerCase().includes(q)) return false;
             return true;
         });
 
-        area.innerHTML =
-            '<div class="toolbar-box no-print">' +
-                '<div class="toolbar-row">' +
-                    '<b>Temuan DevHub (' + filtered.length + ' dari ' + all.length + ')</b>' +
-                    '<button type="button" id="btnPrintSheet" class="btn btn-sm btn-success">Cetak / Simpan PDF</button>' +
-                    '<button type="button" id="btnShareSelectedTem" class="btn btn-sm btn-primary">Bagikan Terpilih (' + STATE.selectedForShare.temuan.size + ')</button>' +
+        const renderInner = (mediaMap) => {
+            area.innerHTML =
+                '<div class="toolbar-box no-print">' +
+                    '<div class="toolbar-row">' +
+                        '<b>Temuan DevHub (' + filtered.length + ' dari ' + all.length + ')</b>' +
+                        '<button type="button" id="btnPrintSheet" class="btn btn-sm btn-success">Cetak / Simpan PDF</button>' +
+                        '<button type="button" id="btnShareSelectedTem" class="btn btn-sm btn-primary">Bagikan Terpilih (' + STATE.selectedForShare.temuan.size + ')</button>' +
+                    '</div>' +
+                    '<div class="toolbar-sub">' +
+                        '<button type="button" id="btnToggleShowHl" class="btn btn-sm btn-dark' + (STATE.showHl ? ' active' : '') + '">' + (STATE.showHl ? 'Highlight: Tampil' : 'Highlight: Sembunyi') + '</button>' +
+                        '<button type="button" id="btnToggleShowNotes" class="btn btn-sm btn-dark' + (STATE.showNotes ? ' active' : '') + '">' + (STATE.showNotes ? 'Catatan: Tampil' : 'Catatan: Sembunyi') + '</button>' +
+                        '<button type="button" id="btnToggleShowSs" class="btn btn-sm btn-dark' + (STATE.showSs ? ' active' : '') + '">' + (STATE.showSs ? 'Gambar SS: Tampil' : 'Gambar SS: Sembunyi') + '</button>' +
+                        '<button type="button" id="btnToggleStabiloMode" class="btn btn-sm btn-warn">Mode Stabilo: OFF</button>' +
+                        '<span id="hlStatusBadge" class="status-pill" style="background:#0f172a; color:#86efac; border-color:#475569;">Memuat...</span>' +
+                        '<button type="button" id="btnClearAllHl" class="btn btn-sm btn-danger">Hapus Semua Highlight</button>' +
+                        buildAudienceButtonsHtml() +
+                    '</div>' +
                 '</div>' +
-                '<div class="toolbar-sub">' +
-                    '<button type="button" id="btnToggleShowHl" class="btn btn-sm btn-dark' + (STATE.showHl ? ' active' : '') + '">' + (STATE.showHl ? 'Highlight: Tampil' : 'Highlight: Sembunyi') + '</button>' +
-                    '<button type="button" id="btnToggleShowNotes" class="btn btn-sm btn-dark' + (STATE.showNotes ? ' active' : '') + '">' + (STATE.showNotes ? 'Catatan: Tampil' : 'Catatan: Sembunyi') + '</button>' +
-                    '<button type="button" id="btnToggleStabiloMode" class="btn btn-sm btn-warn">Mode Stabilo: OFF</button>' +
-                    '<span id="hlStatusBadge" class="status-pill" style="background:#0f172a; color:#86efac; border-color:#475569;">Memuat...</span>' +
-                    '<button type="button" id="btnClearAllHl" class="btn btn-sm btn-danger">Hapus Semua Highlight</button>' +
+                '<div class="filter-bar no-print">' +
+                    '<input type="search" id="temSearch" class="form-ctrl search-grow" placeholder="Cari ID temuan, judul, modul terkait..." value="' + esc(STATE.filters.temuanSearch) + '">' +
+                    '<select id="temStatusFilter" class="form-ctrl"><option value="">Semua Status</option>' +
+                        ['Belum', 'Sebagian', 'Selesai', 'Menunggu Eksekusi', 'SELESAI LOKAL'].map((s) => '<option value="' + s + '"' + (st === s ? ' selected' : '') + '>' + s + '</option>').join('') +
+                    '</select>' +
                 '</div>' +
-            '</div>' +
-            '<div class="filter-bar no-print">' +
-                '<input type="search" id="temSearch" class="form-ctrl search-grow" placeholder="Cari ID temuan, judul, modul terkait..." value="' + esc(STATE.filters.temuanSearch) + '">' +
-                '<select id="temStatusFilter" class="form-ctrl"><option value="">Semua Status</option>' +
-                    ['Belum', 'Sebagian', 'Selesai'].map((s) => '<option value="' + s + '"' + (st === s ? ' selected' : '') + '>' + s + '</option>').join('') +
-                '</select>' +
-            '</div>' +
-            '<div class="print-sheet">' +
-                '<div class="doc-header"><h2>Daftar Temuan Permasalahan SIMRS (DevHub)</h2><div class="meta-line">Menampilkan ' + filtered.length + ' item</div></div>' +
-                filtered.map((it, i) => buildTemuanCardHtml(it, i, filtered.length, true)).join('') +
-            '</div>';
+                '<div class="print-sheet">' +
+                    '<div class="doc-header"><div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">' +
+                    '<div><h2>Daftar Temuan Permasalahan SIMRS (DevHub)</h2><div class="meta-line">Menampilkan ' + filtered.length + ' item &bull; Non-Teknis (Manajemen) &amp; Teknis (IT) + Intisari</div></div>' +
+                    (filtered.length ? '<button type="button" class="btn btn-sm btn-outline no-print" data-toggle-all-cards>&minus; Sembunyikan Semua</button>' : '') +
+                    '</div></div>' +
+                    filtered.map((it, i) => buildTemuanCardHtml(it, i, filtered.length, mediaMap, true)).join('') +
+                '</div>';
 
-        $('btnPrintSheet').addEventListener('click', () => global.print());
-        $('btnShareSelectedTem').addEventListener('click', () => openShareBuilderModal(2));
-        $('btnToggleShowHl').addEventListener('click', () => { STATE.showHl = !STATE.showHl; });
-        $('btnToggleShowNotes').addEventListener('click', () => { STATE.showNotes = !STATE.showNotes; });
-        const inp = $('temSearch');
-        inp.addEventListener('input', () => { STATE.filters.temuanSearch = inp.value; renderTemuanMenu(area); const r = $('temSearch'); if (r) { r.focus(); r.setSelectionRange(r.value.length, r.value.length); } });
-        $('temStatusFilter').addEventListener('change', (e) => { STATE.filters.temuanStatus = e.target.value; renderTemuanMenu(area); });
-        bindSelectionCheckboxes(area, 'temuan', () => {
-            $('btnShareSelectedTem').textContent = 'Bagikan Terpilih (' + STATE.selectedForShare.temuan.size + ')';
-        });
-        initHighlighterFor('temuan_permasalahan', false);
+            $('btnPrintSheet').addEventListener('click', () => global.print());
+            $('btnShareSelectedTem').addEventListener('click', () => openShareBuilderModal(2));
+            bindCommonToolbarEvents(area);
+            $('btnToggleShowHl').addEventListener('click', () => { STATE.showHl = !STATE.showHl; });
+            $('btnToggleShowNotes').addEventListener('click', () => { STATE.showNotes = !STATE.showNotes; });
+            const inp = $('temSearch');
+            inp.addEventListener('input', () => { STATE.filters.temuanSearch = inp.value; renderTemuanMenu(area); const r = $('temSearch'); if (r) { r.focus(); r.setSelectionRange(r.value.length, r.value.length); } });
+            $('temStatusFilter').addEventListener('change', (e) => { STATE.filters.temuanStatus = e.target.value; renderTemuanMenu(area); });
+            bindSelectionCheckboxes(area, 'temuan', () => {
+                $('btnShareSelectedTem').textContent = 'Bagikan Terpilih (' + STATE.selectedForShare.temuan.size + ')';
+            });
+            bindCardCollapseEvents(area);
+            initHighlighterFor('temuan_permasalahan', false);
+        };
+
+        renderInner(buildMediaMapFromVault(STATE.mediaVault));
+        if (!STATE.mediaVault && STATE.showSs) {
+            ensureMediaVault().then((v) => {
+                if (STATE.activeMenu === 'temuan') {
+                    renderInner(buildMediaMapFromVault(v));
+                }
+            });
+        }
     }
 
-    // ---- MENU 3: Keputusan Perubahan / ADR ----
-    function buildKeputusanCardHtml(it, idx, total, allowCheck) {
-        const sc = String(it.kode_keputusan || '').toUpperCase();
-        const isChecked = STATE.selectedForShare.keputusan.has(sc);
+    // ---- MENU 3: Progres Kerja & Log Keputusan Perubahan (WHY / ADR) ----
+    function buildProgresCardHtml(it, idx, total, mediaMap, allowCheck) {
+        const sc = String(it.kode_progres || '').toUpperCase();
+        const isChecked = STATE.selectedForShare.progres.has(sc);
+        const pct = Math.max(0, Math.min(100, parseInt(it.persentase || 0, 10)));
+        const st = String(it.status_progres || 'Dalam Pengerjaan');
+        const stCls = st === 'Selesai' ? 'badge-ok' : (st.includes('Ditunda') ? 'badge-sedang' : 'badge-info');
+        const dualHtml = renderDualAudienceHtml(it, sc, mediaMap);
+        const ssUmumHtml = renderMediaGalleryHtml(sc, 'umum', mediaMap, '', 'Gambar SS Pendukung Progres (0 PII)');
+
         return '<div class="portal-doc-card' + (idx < total - 1 ? ' page-after' : '') + (isChecked ? ' selected-share' : '') + '">' +
             '<div class="card-head">' +
                 '<div class="card-title-wrap">' +
-                    (allowCheck ? '<input type="checkbox" class="share-chk no-print" data-share-id="' + esc(sc) + '"' + (isChecked ? ' checked' : '') + '>' : '') +
-                    '<div><span class="kode-pill">' + (idx + 1) + '. ' + esc(sc) + '</span> ' + esc(it.judul_keputusan) + '</div>' +
+                    (allowCheck ? '<input type="checkbox" class="share-chk no-print" data-share-cat="progres" data-share-id="' + esc(sc) + '"' + (isChecked ? ' checked' : '') + '>' : '') +
+                    '<div><span class="kode-pill prg">' + esc(sc) + ' &bull; ' + pct + '%</span> ' + esc(it.judul_progres) + '</div>' +
                 '</div>' +
-                '<div style="display:flex; gap:5px;">' +
-                    '<span class="badge badge-info">' + esc(it.jenis_perubahan) + '</span>' +
-                    '<span class="badge badge-ok">' + esc(it.status_keputusan) + '</span>' +
+                '<div class="card-head-actions">' +
+                    '<span class="badge badge-muted">' + esc(it.kategori_progres || '-') + '</span>' +
+                    '<span class="badge ' + stCls + '">' + esc(st) + '</span>' +
+                    '<button type="button" class="btn-collapse-card no-print" data-collapse-card aria-expanded="true" title="Sembunyikan / Tampilkan Item">&minus; Sembunyikan</button>' +
                 '</div>' +
             '</div>' +
+            '<div class="card-body-collapse">' +
+            '<div class="progres-bar-wrap"><div class="progres-bar-fill" style="width:' + pct + '%;"></div></div>' +
+            '<table class="detail-grid">' +
+                '<tr><td class="detail-lbl">Modul &amp; Target:</td><td><b>' + esc(it.modul_terkait || '-') + '</b> &bull; Target Selesai: <b>' + esc(it.target_selesai || '-') + '</b></td></tr>' +
+                (it.kendala_atau_dependensi ? '<tr><td class="detail-lbl">Kendala / Dependensi:</td><td class="detail-body">' + esc(it.kendala_atau_dependensi) + '</td></tr>' : '') +
+            '</table>' +
+            dualHtml +
+            (it.bukti_html ? '<div class="bukti-box" data-hl-scope="' + esc(sc) + '" data-hl-section="bukti"><b>Bukti &amp; Referensi Progres (0 PII):</b>' + it.bukti_html + '</div>' : '') +
+            ssUmumHtml +
+            '<div class="hl-notes-slot" data-hl-notes-slot="' + esc(sc) + '"></div>' +
+            (STATE.role === 'recipient' ? '<div class="comments-slot" data-comments-scope="' + esc(sc) + '" data-comments-module="progres_kerja"></div>' : '') +
+            '</div>' +
+        '</div>';
+    }
+
+    function buildKeputusanCardHtml(it, idx, total, mediaMap, allowCheck) {
+        const sc = String(it.kode_keputusan || '').toUpperCase();
+        const isChecked = STATE.selectedForShare.keputusan.has(sc);
+        const dualHtml = renderDualAudienceHtml(it, sc, mediaMap);
+        const ssUmumHtml = renderMediaGalleryHtml(sc, 'umum', mediaMap, '', 'Gambar SS Pendukung Keputusan (0 PII)');
+
+        return '<div class="portal-doc-card' + (idx < total - 1 ? ' page-after' : '') + (isChecked ? ' selected-share' : '') + '">' +
+            '<div class="card-head">' +
+                '<div class="card-title-wrap">' +
+                    (allowCheck ? '<input type="checkbox" class="share-chk no-print" data-share-cat="keputusan" data-share-id="' + esc(sc) + '"' + (isChecked ? ' checked' : '') + '>' : '') +
+                    '<div><span class="kode-pill">' + (idx + 1) + '. ' + esc(sc) + '</span> ' + esc(it.judul_keputusan) + '</div>' +
+                '</div>' +
+                '<div class="card-head-actions">' +
+                    '<span class="badge badge-info">' + esc(it.jenis_perubahan) + '</span>' +
+                    '<span class="badge badge-ok">' + esc(it.status_keputusan) + '</span>' +
+                    '<button type="button" class="btn-collapse-card no-print" data-collapse-card aria-expanded="true" title="Sembunyikan / Tampilkan Item">&minus; Sembunyikan</button>' +
+                '</div>' +
+            '</div>' +
+            '<div class="card-body-collapse">' +
             '<table class="detail-grid">' +
                 '<tr><td class="detail-lbl">Tanggal &amp; PIC:</td><td>' + esc(it.tanggal_keputusan) + ' &mdash; <b>' + esc(it.diputuskan_oleh || '-') + '</b> (Modul: ' + esc(it.modul_terkait) + ')</td></tr>' +
-                '<tr><td class="detail-lbl">Alasan (WHY):</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="why">' + (it.why_html || '') + '</td></tr>' +
-                '<tr><td class="detail-lbl">Tujuan &amp; Dampak:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="tujuan">' + (it.tujuan_html || '') + '</td></tr>' +
-                (it.opsi_html ? '<tr><td class="detail-lbl">Opsi Dipertimbangkan:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="opsi">' + it.opsi_html + '</td></tr>' : '') +
+                '<tr class="penjelasan-row' + (dualHtml ? ' teknis-only-row' : '') + '"><td class="detail-lbl">Alasan (WHY):</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="why">' + (it.why_html || '') + '</td></tr>' +
+                '<tr class="penjelasan-row' + (dualHtml ? ' teknis-only-row' : '') + '"><td class="detail-lbl">Tujuan &amp; Dampak:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="tujuan">' + (it.tujuan_html || '') + '</td></tr>' +
+                (it.opsi_html ? '<tr class="penjelasan-row' + (dualHtml ? ' teknis-only-row' : '') + '"><td class="detail-lbl">Opsi Dipertimbangkan:</td><td class="detail-body" data-hl-scope="' + esc(sc) + '" data-hl-section="opsi">' + it.opsi_html + '</td></tr>' : '') +
             '</table>' +
+            dualHtml +
             (it.bukti_html ? '<div class="bukti-box" data-hl-scope="' + esc(sc) + '" data-hl-section="bukti"><b>Bukti &amp; Referensi:</b>' + it.bukti_html + '</div>' : '') +
+            ssUmumHtml +
+            '<div class="hl-notes-slot" data-hl-notes-slot="' + esc(sc) + '"></div>' +
             (STATE.role === 'recipient' ? '<div class="comments-slot" data-comments-scope="' + esc(sc) + '" data-comments-module="keputusan_perubahan"></div>' : '') +
+            '</div>' +
         '</div>';
     }
 
     function renderKeputusanMenu(area) {
-        const all = STATE.master.keputusan || [];
+        const allPrg = STATE.master.progres || [];
+        const allKep = STATE.master.keputusan || [];
         const q = STATE.filters.kepSearch.trim().toLowerCase();
-        const filtered = all.filter((it) => !q || (it.kode_keputusan + ' ' + it.judul_keputusan + ' ' + it.modul_terkait).toLowerCase().includes(q));
+        const tab = STATE.filters.kepTab || 'all';
+        const filPrg = (tab === 'keputusan') ? [] : allPrg.filter((it) => !q || (it.kode_progres + ' ' + it.judul_progres + ' ' + it.modul_terkait + ' ' + (it.penjelasan_non_teknis || '')).toLowerCase().includes(q));
+        const filKep = (tab === 'progres') ? [] : allKep.filter((it) => !q || (it.kode_keputusan + ' ' + it.judul_keputusan + ' ' + it.modul_terkait + ' ' + (it.penjelasan_non_teknis || '')).toLowerCase().includes(q));
 
-        area.innerHTML =
-            '<div class="toolbar-box no-print">' +
-                '<div class="toolbar-row">' +
-                    '<b>Log Keputusan ADR (' + filtered.length + ' item)</b>' +
-                    '<button type="button" id="btnPrintSheet" class="btn btn-sm btn-success">Cetak / Simpan PDF</button>' +
-                    '<button type="button" id="btnShareSelectedKep" class="btn btn-sm btn-primary">Bagikan Terpilih (' + STATE.selectedForShare.keputusan.size + ')</button>' +
+        const renderInner = (mediaMap) => {
+            const totalSel = STATE.selectedForShare.progres.size + STATE.selectedForShare.keputusan.size;
+            area.innerHTML =
+                '<div class="toolbar-box no-print">' +
+                    '<div class="toolbar-row">' +
+                        '<b>Progres &amp; Keputusan (' + filPrg.length + ' Progres • ' + filKep.length + ' ADR)</b>' +
+                        '<button type="button" class="btn btn-sm btn-dark btn-kep-tab' + (tab === 'all' ? ' active' : '') + '" data-tab="all">Semua</button>' +
+                        '<button type="button" class="btn btn-sm btn-dark btn-kep-tab' + (tab === 'progres' ? ' active' : '') + '" data-tab="progres">Progres Kerja (' + filPrg.length + ')</button>' +
+                        '<button type="button" class="btn btn-sm btn-dark btn-kep-tab' + (tab === 'keputusan' ? ' active' : '') + '" data-tab="keputusan">Keputusan ADR (' + filKep.length + ')</button>' +
+                        '<button type="button" id="btnPrintSheet" class="btn btn-sm btn-success">Cetak / Simpan PDF</button>' +
+                        '<button type="button" id="btnShareSelectedKep" class="btn btn-sm btn-primary">Bagikan Terpilih (' + totalSel + ')</button>' +
+                    '</div>' +
+                    '<div class="toolbar-sub">' +
+                        '<button type="button" id="btnToggleShowHl" class="btn btn-sm btn-dark' + (STATE.showHl ? ' active' : '') + '">' + (STATE.showHl ? 'Highlight: Tampil' : 'Highlight: Sembunyi') + '</button>' +
+                        '<button type="button" id="btnToggleShowNotes" class="btn btn-sm btn-dark' + (STATE.showNotes ? ' active' : '') + '">' + (STATE.showNotes ? 'Catatan: Tampil' : 'Catatan: Sembunyi') + '</button>' +
+                        '<button type="button" id="btnToggleShowSs" class="btn btn-sm btn-dark' + (STATE.showSs ? ' active' : '') + '">' + (STATE.showSs ? 'Gambar SS: Tampil' : 'Gambar SS: Sembunyi') + '</button>' +
+                        '<button type="button" id="btnToggleStabiloMode" class="btn btn-sm btn-warn">Mode Stabilo: OFF</button>' +
+                        '<span id="hlStatusBadge" class="status-pill" style="background:#0f172a; color:#86efac; border-color:#475569;">Memuat...</span>' +
+                        '<button type="button" id="btnClearAllHl" class="btn btn-sm btn-danger">Hapus Semua Highlight</button>' +
+                        buildAudienceButtonsHtml() +
+                    '</div>' +
                 '</div>' +
-                '<div class="toolbar-sub">' +
-                    '<button type="button" id="btnToggleShowHl" class="btn btn-sm btn-dark' + (STATE.showHl ? ' active' : '') + '">' + (STATE.showHl ? 'Highlight: Tampil' : 'Highlight: Sembunyi') + '</button>' +
-                    '<button type="button" id="btnToggleShowNotes" class="btn btn-sm btn-dark' + (STATE.showNotes ? ' active' : '') + '">' + (STATE.showNotes ? 'Catatan: Tampil' : 'Catatan: Sembunyi') + '</button>' +
-                    '<button type="button" id="btnToggleStabiloMode" class="btn btn-sm btn-warn">Mode Stabilo: OFF</button>' +
-                    '<span id="hlStatusBadge" class="status-pill" style="background:#0f172a; color:#86efac; border-color:#475569;">Memuat...</span>' +
-                    '<button type="button" id="btnClearAllHl" class="btn btn-sm btn-danger">Hapus Semua Highlight</button>' +
-                '</div>' +
-            '</div>' +
-            '<div class="filter-bar no-print"><input type="search" id="kepSearch" class="form-ctrl search-grow" placeholder="Cari kode ADR / judul / modul..." value="' + esc(STATE.filters.kepSearch) + '"></div>' +
-            '<div class="print-sheet">' +
-                '<div class="doc-header"><h2>Log Keputusan &amp; Alasan Perubahan Sistem (WHY / ADR)</h2></div>' +
-                filtered.map((it, i) => buildKeputusanCardHtml(it, i, filtered.length, true)).join('') +
-            '</div>';
+                '<div class="filter-bar no-print"><input type="search" id="kepSearch" class="form-ctrl search-grow" placeholder="Cari kode PRG/ADR, judul, modul..." value="' + esc(STATE.filters.kepSearch) + '"></div>' +
+                '<div class="print-sheet">' +
+                    '<div class="doc-header"><div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">' +
+                    '<div><h2>Progres Pekerjaan SIMRS &amp; Log Keputusan Perubahan (WHY / ADR)</h2><div class="meta-line">Menampilkan ' + filPrg.length + ' item Progres &amp; ' + filKep.length + ' Keputusan ADR &bull; Penjelasan Non-Teknis &amp; Teknis</div></div>' +
+                    ((filPrg.length + filKep.length) ? '<button type="button" class="btn btn-sm btn-outline no-print" data-toggle-all-cards>&minus; Sembunyikan Semua</button>' : '') +
+                    '</div></div>' +
+                    (filPrg.length ? '<div class="progres-sub-heading">Bagian A &mdash; Progres Pengerjaan &amp; Roadmap Aktif (' + filPrg.length + ' Workstream)</div>' + filPrg.map((it, i) => buildProgresCardHtml(it, i, filPrg.length + filKep.length, mediaMap, true)).join('') : '') +
+                    (filKep.length ? '<div class="progres-sub-heading" style="background:#0f766e;">Bagian B &mdash; Log Keputusan &amp; Alasan Perubahan Sistem / ADR (' + filKep.length + ' Item)</div>' + filKep.map((it, i) => buildKeputusanCardHtml(it, i, filKep.length, mediaMap, true)).join('') : '') +
+                '</div>';
 
-        $('btnPrintSheet').addEventListener('click', () => global.print());
-        $('btnShareSelectedKep').addEventListener('click', () => openShareBuilderModal(3));
-        $('btnToggleShowHl').addEventListener('click', () => { STATE.showHl = !STATE.showHl; });
-        $('btnToggleShowNotes').addEventListener('click', () => { STATE.showNotes = !STATE.showNotes; });
-        const inp = $('kepSearch');
-        inp.addEventListener('input', () => { STATE.filters.kepSearch = inp.value; renderKeputusanMenu(area); const r = $('kepSearch'); if (r) { r.focus(); r.setSelectionRange(r.value.length, r.value.length); } });
-        bindSelectionCheckboxes(area, 'keputusan', () => {
-            $('btnShareSelectedKep').textContent = 'Bagikan Terpilih (' + STATE.selectedForShare.keputusan.size + ')';
-        });
-        initHighlighterFor('keputusan_perubahan', false);
+            area.querySelectorAll('.btn-kep-tab[data-tab]').forEach((b) => {
+                b.addEventListener('click', () => {
+                    STATE.filters.kepTab = b.getAttribute('data-tab') || 'all';
+                    renderKeputusanMenu(area);
+                });
+            });
+            $('btnPrintSheet').addEventListener('click', () => global.print());
+            $('btnShareSelectedKep').addEventListener('click', () => openShareBuilderModal(3));
+            bindCommonToolbarEvents(area);
+            $('btnToggleShowHl').addEventListener('click', () => { STATE.showHl = !STATE.showHl; });
+            $('btnToggleShowNotes').addEventListener('click', () => { STATE.showNotes = !STATE.showNotes; });
+            const inp = $('kepSearch');
+            inp.addEventListener('input', () => { STATE.filters.kepSearch = inp.value; renderKeputusanMenu(area); const r = $('kepSearch'); if (r) { r.focus(); r.setSelectionRange(r.value.length, r.value.length); } });
+            area.querySelectorAll('input.share-chk[data-share-id]').forEach((cb) => {
+                cb.addEventListener('change', () => {
+                    const cat = cb.getAttribute('data-share-cat') || 'keputusan';
+                    const id = cb.getAttribute('data-share-id');
+                    const set = STATE.selectedForShare[cat] || STATE.selectedForShare.keputusan;
+                    if (cb.checked) set.add(id);
+                    else set.delete(id);
+                    const card = cb.closest('.portal-doc-card');
+                    if (card) card.classList.toggle('selected-share', cb.checked);
+                    $('btnShareSelectedKep').textContent = 'Bagikan Terpilih (' + (STATE.selectedForShare.progres.size + STATE.selectedForShare.keputusan.size) + ')';
+                });
+            });
+            bindCardCollapseEvents(area);
+            initHighlighterFor('keputusan_perubahan', false, true);
+        };
+
+        renderInner(buildMediaMapFromVault(STATE.mediaVault));
+        if (!STATE.mediaVault && STATE.showSs) {
+            ensureMediaVault().then((v) => {
+                if (STATE.activeMenu === 'keputusan') {
+                    renderInner(buildMediaMapFromVault(v));
+                }
+            });
+        }
     }
 
     // ---- MENU 4: Pusat Laporan Audit & Pengujian ----
@@ -1016,6 +1603,7 @@
         const mods = uatListOverride || (STATE.master && STATE.master.uat_modules) || [];
         const activeMod = mods.find((m) => m.id === STATE.activeUatId) || mods[0] || null;
         const activeUrl = activeMod ? pickBestUrl(activeMod) : '';
+        Promise.resolve().then(() => setupUatIframeAndPolicyPanel(area, activeMod, activeUrl, readOnly));
 
         let cardsHtml = '<div class="kpi-grid" style="grid-template-columns:repeat(auto-fill, minmax(280px, 1fr));">';
         mods.forEach((m) => {
@@ -1032,22 +1620,23 @@
                 '<p style="font-size:12px; color:#334155; margin:8px 0 10px;">' + esc(m.summary) + '</p>' +
                 '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
                     '<button type="button" class="btn btn-sm ' + (isAct ? 'btn-primary' : 'btn-outline') + '" data-open-uat="' + esc(m.id) + '">' + (isAct ? 'Sedang Dibuka' : 'Buka di Sini') + '</button>' +
-                    '<a href="' + esc(pickBestUrl(m)) + '" target="_blank" rel="noopener" class="btn btn-sm btn-outline">Tab Baru</a>' +
+                    '<a href="' + esc(pickDirectUrl(m)) + '" target="_blank" rel="noopener" class="btn btn-sm btn-outline">Tab Baru' + (m.supports_pin_option ? ' (Tanpa PIN)' : '') + '</a>' +
                 '</div></div>';
         });
         cardsHtml += '</div>';
 
         area.innerHTML =
             (!readOnly ? '<div class="toolbar-box no-print"><div class="toolbar-row">' +
-                '<b>Pusat Uji Coba UAT (' + mods.length + ' modul aktif &mdash; Siap Ditambah Modul Baru)</b>' +
-                '<button type="button" id="btnShareSelectedUat" class="btn btn-sm btn-primary">Bagikan Terpilih (' + STATE.selectedForShare.uat.size + ') (PIN Kode 6)</button>' +
+                '<b>Portal SATUSEHAT &amp; Pusat UAT (' + mods.length + ' modul aktif &mdash; Identik Antara Web Mandiri &amp; Portal Terpadu)</b>' +
+                '<button type="button" id="btnShareSelectedUat" class="btn btn-sm btn-primary">Bagikan Terpilih (' + STATE.selectedForShare.uat.size + ') (Opsi PIN / Tanpa PIN)</button>' +
             '</div></div>' : '') +
             cardsHtml +
             (activeMod
-                ? '<div class="panel-card" style="margin-top:14px; padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">' +
+                ? (!readOnly && activeMod.id === 'simrs-satusehat' ? '<div id="ssPolicyHost"></div>' : '') +
+                  '<div class="panel-card" style="margin-top:14px; padding:10px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
                     '<span><b>Tampilan Aktif:</b> ' + esc(activeMod.title) + '</span>' +
-                    '<a href="' + esc(activeUrl) + '" target="_blank" rel="noopener" class="btn btn-sm btn-outline">Buka Layar Penuh</a></div>' +
-                  '<div class="embed-frame-wrap"><iframe class="embed-frame" src="' + esc(activeUrl) + '" title="' + esc(activeMod.title) + '"></iframe></div>'
+                    '<a id="btnUatOpenFullDirect" href="' + esc(pickDirectUrl(activeMod)) + '" target="_blank" rel="noopener" class="btn btn-sm btn-outline">Buka Layar Penuh' + (activeMod.supports_pin_option ? (STATE.satusehatPolicy && STATE.satusehatPolicy.require_pin ? ' (1-URL Wajib PIN)' : ' (Langsung Tanpa PIN)') : '') + '</a></div>' +
+                  '<div class="embed-frame-wrap"><iframe id="uatEmbedIframe" class="embed-frame" src="' + esc(activeUrl) + '" title="' + esc(activeMod.title) + '"></iframe></div>'
                 : '');
 
         area.querySelectorAll('[data-open-uat]').forEach((b) => {
@@ -1099,6 +1688,7 @@
                         '<td style="white-space:nowrap;"><span class="badge ' + (aCnt > 0 ? 'badge-ok' : 'badge-muted') + '">' + pCnt + ' Peserta &bull; ' + aCnt + ' Catatan</span>' +
                             '<div style="margin-top:4px;"><button type="button" class="btn btn-sm btn-primary" data-log-recap="' + esc(s.share_id) + '">Rekap Rapat</button></div></td>' +
                         '<td style="max-width:200px; word-break:break-all; font-size:11px;">' +
+                            (s.custom_slug ? '<div style="margin-bottom:3px;"><span class="badge badge-info">Alias: ' + esc(s.custom_slug) + '</span></div>' : '') +
                             (s.short_url ? '<b>Pendek:</b> <a href="' + esc(s.short_url) + '" target="_blank">' + esc(s.short_url) + '</a><br>' : '') +
                             '<span style="color:#64748b;">' + esc(s.target_url) + '</span></td>' +
                         '<td><span class="badge ' + stCls + '">' + esc(s.status) + '</span></td>' +
@@ -1212,10 +1802,15 @@
                 }));
             }
             if (code === 3) {
-                return (STATE.master.keputusan || []).map((a) => ({
+                const prgs = (STATE.master.progres || []).map((p) => ({
+                    cat: 'progres', id: p.kode_progres, code: p.kode_progres,
+                    label: '[Progres ' + p.persentase + '%] ' + p.judul_progres
+                }));
+                const adrs = (STATE.master.keputusan || []).map((a) => ({
                     cat: 'keputusan', id: a.kode_keputusan, code: a.kode_keputusan,
                     label: a.judul_keputusan
                 }));
+                return prgs.concat(adrs);
             }
             if (code === 4) {
                 return (STATE.master.laporan_index || []).map((r) => ({
@@ -1249,7 +1844,7 @@
                 else if (STATE.selectedForShare[x.cat] && STATE.selectedForShare[x.cat].has(x.id)) preChecked.add(x.id);
             });
             if (preChecked.size === 0 && list.length > 0 && curMenuCode === 6) {
-                preChecked.add(list[0].id); // Default CPPT Perawat
+                preChecked.add(list[0].id); // Default modul teratas (simrs-satusehat)
             }
 
             body.innerHTML =
@@ -1258,8 +1853,8 @@
                         '<select id="sbMenuCodeSel" class="form-ctrl" style="width:100%;">' +
                             Object.keys(MENU_DEFS).map((c) => '<option value="' + c + '"' + (Number(c) === curMenuCode ? ' selected' : '') + '>' + c + ' — ' + esc(MENU_DEFS[c].label) + '</option>').join('') +
                         '</select></div>' +
-                    '<div><label style="display:block; font-weight:700; margin-bottom:4px;">Pratinjau PIN Otomatis (6 Digit):</label>' +
-                        '<div id="sbPinPreview" class="status-pill" style="height:36px; width:100%; justify-content:center; font-size:15px; font-weight:800; letter-spacing:2px;">Menghitung...</div></div>' +
+                    '<div><label style="display:block; font-weight:700; margin-bottom:4px;">Pratinjau PIN &amp; Alias Default:</label>' +
+                        '<div id="sbPinPreview" class="sb-pin-preview-box">Menghitung...</div></div>' +
                 '</div>' +
                 '<div style="margin-bottom:12px;"><label style="display:block; font-weight:700; margin-bottom:4px;">2. Keterangan Penerima / Keperluan Rapat (Opsional):</label>' +
                     '<input type="text" id="sbRecipientInp" class="form-ctrl" style="width:100%;" placeholder="Mis. Ibu Kabid Keperawatan / Instalasi Lab / Penguji CPPT"></div>' +
@@ -1282,13 +1877,23 @@
                 '</div>' +
                 (curMenuCode === 1 || curMenuCode === 7
                     ? '<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:10px; font-size:12.5px; display:flex; flex-direction:column; gap:6px;">' +
-                        '<div><b>Opsi Konfirmasi RS:</b> &nbsp; ' +
+                        '<div><b>Opsi Konfirmasi RS &amp; Tampilan:</b> &nbsp; ' +
                         'Lampiran KRS-09: <select id="sbOptLamp" class="form-ctrl" style="padding:3px 6px;"><option value="ringkas">Ringkas</option><option value="lengkap">Lengkap (0 PII)</option><option value="off">Tanpa Lampiran</option></select> &nbsp; ' +
-                        '<label><input type="checkbox" id="sbOptSs" checked> Sertakan Gambar SS</label> &nbsp; ' +
+                        'Audiens: <select id="sbOptAud" class="form-ctrl" style="padding:3px 6px;"><option value="all">Semua (Manajemen + IT)</option><option value="nonteknis">Khusus Manajemen (Non-Teknis)</option><option value="teknis">Khusus Tim IT (Teknis)</option></select></div>' +
+                        '<div><label><input type="checkbox" id="sbOptSs" checked> Sertakan Gambar SS</label> &nbsp; ' +
                         '<label><input type="checkbox" id="sbOptHl" checked> Sertakan Stabilo &amp; Catatan Pemilik</label></div>' +
                         '<div><label style="font-weight:700; color:#0f766e;"><input type="checkbox" id="sbOptAllowAnn" checked> Izinkan Peserta Rapat Menstabilo &amp; Menambah Catatan / Komentar (Wajib Nama &amp; Unit Kerja)</label></div></div>'
                     : '<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:10px; font-size:12.5px; display:flex; flex-direction:column; gap:6px;">' +
-                        '<div><label><input type="checkbox" id="sbOptHl" checked> Sertakan Stabilo &amp; Catatan Pemilik</label></div>' +
+                        (curMenuCode === 6
+                            ? '<div style="background:#ecfdf5; border:1px solid #86efac; border-radius:5px; padding:7px 9px;">' +
+                                '<b style="color:#065f46; display:block; margin-bottom:4px;">Opsi Keamanan Link Web SATUSEHAT / UAT:</b>' +
+                                '<label style="margin-right:14px; cursor:pointer; display:block; margin-bottom:3px;"><input type="radio" name="sbPinMode" value="pin" checked> <b>Paket Share Terenkripsi Portal Terpadu (#share + PIN 6 Digit)</b> (Komentar Rapat &amp; Buka Otomatis Iframe)</label>' +
+                                '<label style="cursor:pointer; display:block;"><input type="radio" name="sbPinMode" value="no_pin"> <b>Gunakan 1 URL Sama <code>simrs-satusehat</code></b> (Saat ini: <b>' + (STATE.satusehatPolicy && STATE.satusehatPolicy.require_pin ? 'Wajib PIN AES-256-GCM' : 'Tanpa PIN') + '</b> &mdash; ikuti pengaturan PIN Menu 6)</label>' +
+                              '</div>'
+                            : '') +
+                        '<div>Audiens: <select id="sbOptAud" class="form-ctrl" style="padding:3px 6px;"><option value="all">Semua (Manajemen + IT)</option><option value="nonteknis">Khusus Manajemen (Non-Teknis)</option><option value="teknis">Khusus Tim IT (Teknis)</option></select> &nbsp; ' +
+                        '<label><input type="checkbox" id="sbOptSs" checked> Sertakan Gambar SS</label> &nbsp; ' +
+                        '<label><input type="checkbox" id="sbOptHl" checked> Sertakan Stabilo &amp; Catatan Pemilik</label></div>' +
                         '<div><label style="font-weight:700; color:#0f766e;"><input type="checkbox" id="sbOptAllowAnn" checked> Izinkan Peserta Rapat Menstabilo &amp; Menambah Catatan / Komentar (Wajib Nama &amp; Unit Kerja)</label></div></div>');
 
             foot.innerHTML =
@@ -1310,7 +1915,9 @@
                 const el = $('sbPinPreview');
                 if (!el) return;
                 if (pinRes && pinRes.ok) {
-                    el.textContent = pinRes.pin + ' (Menu ' + curMenuCode + ' • Urut #' + pinRes.seq_no + ')';
+                    el.innerHTML =
+                        '<div class="sb-pin-preview-line1">' + esc(pinRes.pin) + ' <small>(Menu ' + esc(curMenuCode) + ' &bull; Urut #' + esc(pinRes.seq_no) + ')</small></div>' +
+                        (pinRes.default_alias ? '<div class="sb-pin-preview-line2">Alias: <code>' + esc(pinRes.default_alias) + '</code></div>' : '');
                 } else {
                     el.textContent = (pinRes && pinRes.error) ? pinRes.error : 'Gagal hitung PIN';
                 }
@@ -1336,9 +1943,12 @@
 
         const recipient = ($('sbRecipientInp') && $('sbRecipientInp').value.trim()) || '';
         const optLamp = $('sbOptLamp') ? $('sbOptLamp').value : 'off';
-        const optSs = $('sbOptSs') ? $('sbOptSs').checked : false;
+        const optSs = $('sbOptSs') ? $('sbOptSs').checked : true;
         const optHl = $('sbOptHl') ? $('sbOptHl').checked : true;
         const optAllowAnn = $('sbOptAllowAnn') ? $('sbOptAllowAnn').checked : true;
+        const optAud = $('sbOptAud') ? $('sbOptAud').value : 'all';
+        const pinModeEl = body.querySelector('input[name="sbPinMode"]:checked');
+        const optPinMode = pinModeEl ? pinModeEl.value : 'pin';
 
         const chosen = checked.map((cb) => ({
             cat: cb.getAttribute('data-cat'),
@@ -1359,12 +1969,15 @@
                     lampiran: optLamp,
                     include_ss: optSs,
                     include_highlights: optHl,
-                    allow_participant_annotations: optAllowAnn
+                    allow_participant_annotations: optAllowAnn,
+                    audience_mode: optAud,
+                    pin_mode: optPinMode
                 },
                 konfirmasi_rs: [],
                 lampiran_krs09: null,
                 media_items: {},
                 temuan: [],
+                progres: [],
                 keputusan: [],
                 reports: [],
                 sak_3s: null,
@@ -1386,6 +1999,11 @@
                 pkg.temuan = (STATE.master.temuan || []).filter((t) => temIds.has(String(t.id_temuan)));
                 temIds.forEach((id) => scopeSet.add('TEM-' + id));
             }
+            const prgIds = new Set(chosen.filter((x) => x.cat === 'progres').map((x) => x.id));
+            if (prgIds.size) {
+                pkg.progres = (STATE.master.progres || []).filter((p) => prgIds.has(p.kode_progres));
+                prgIds.forEach((sc) => scopeSet.add(sc));
+            }
             const kepIds = new Set(chosen.filter((x) => x.cat === 'keputusan').map((x) => x.id));
             if (kepIds.size) {
                 pkg.keputusan = (STATE.master.keputusan || []).filter((a) => kepIds.has(a.kode_keputusan));
@@ -1395,6 +2013,10 @@
             const uatIds = new Set(chosen.filter((x) => x.cat === 'uat').map((x) => x.id));
             if (uatIds.size) {
                 pkg.uat_modules = (STATE.master.uat_modules || []).filter((u) => uatIds.has(u.id));
+                if (uatIds.has('simrs-satusehat')) {
+                    const ssPin = getSatusehatUnlockPin();
+                    if (ssPin) pkg.satusehat_pin = ssPin;
+                }
             }
             if (chosen.some((x) => x.cat === 'sak_3s')) {
                 pkg.sak_3s = STATE.master.sak_3s;
@@ -1404,10 +2026,10 @@
             }
 
             const tasks = [];
-            if (optSs && konfIds.size) {
+            if (optSs && scopeSet.size) {
                 tasks.push(ensureMediaVault().then((mv) => {
                     const meta = STATE.master.media_meta || {};
-                    konfIds.forEach((sc) => {
+                    scopeSet.forEach((sc) => {
                         (meta[sc] || []).forEach((m) => {
                             if (mv.items && mv.items[m.id_media]) {
                                 pkg.media_items[m.id_media] = mv.items[m.id_media];
@@ -1447,19 +2069,21 @@
                         menu_label: MENU_DEFS[menuCode].label,
                         share_date: pinInfo.share_date,
                         seq_no: pinInfo.seq_no,
+                        menu_seq_no: pinInfo.menu_seq_no || 1,
                         recipient_label: recipient,
                         selected_items: chosen,
                         item_count: chosen.length,
                         share_options: pkg.options,
                         target_url: localTargetUrl,
                         short_url: '',
+                        custom_slug: pinInfo.default_alias || '',
                         encrypted_envelope: JSON.stringify(env)
                     };
                     return STATE.backend.createShare(saveReq).then((saveRes) => {
                         if (!saveRes || !saveRes.ok) {
                             throw new Error((saveRes && saveRes.error) || 'Gagal menyimpan paket share.');
                         }
-                        renderShareResultStep(pinInfo, saveReq, localTargetUrl, onlineTargetUrl, chosen);
+                        renderShareResultStep(pinInfo, saveReq, localTargetUrl, onlineTargetUrl, chosen, pkg);
                     });
                 });
             });
@@ -1470,14 +2094,39 @@
         });
     }
 
-    function renderShareResultStep(pinInfo, saveReq, localTargetUrl, onlineTargetUrl, chosen) {
+    function renderShareResultStep(pinInfo, saveReq, localTargetUrl, onlineTargetUrl, chosen, pkg) {
         const body = $('shareModalBody');
         const foot = $('shareModalFoot');
-        let useOnlineForShare = !isLocalEnv();
+        const isNoPinDirect = Boolean(pkg && pkg.options && pkg.options.pin_mode === 'no_pin' && Array.isArray(pkg.uat_modules) && pkg.uat_modules.length === 1);
+        const directMod = isNoPinDirect ? pkg.uat_modules[0] : null;
+        const isDirectSatusehatPin = Boolean(isNoPinDirect && directMod && directMod.id === 'simrs-satusehat' && STATE.satusehatPolicy && STATE.satusehatPolicy.require_pin);
+        const directSatusehatPinVal = isDirectSatusehatPin ? getSatusehatUnlockPin() : '';
+        const effLocalUrl = directMod ? pickDirectUrl(directMod, false) : localTargetUrl;
+        const effOnlineUrl = directMod ? pickDirectUrl(directMod, true) : onlineTargetUrl;
+        const slugHelper = global.PortalSlugHelper || {
+            menuSlugPrefix: (m) => ({ 1: 'konfirmasi', 2: 'temuan', 3: 'keputusan', 4: 'audit', 5: 'sak', 6: 'uat', 7: 'paket' }[m] || 'paket'),
+            sanitizeCustomAlias: (v) => String(v || '').trim().toLowerCase().replace(/_/g, '-').replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30)
+        };
+        const prefix = pinInfo.menu_prefix || slugHelper.menuSlugPrefix(pinInfo.menu_code);
+        const seqNum = Number(pinInfo.menu_seq_no || 1);
+        const seqStr = pinInfo.menu_seq_str || String(seqNum).padStart(3, '0');
+        const defaultAlias = pinInfo.default_alias || ('rsj-' + prefix + seqStr);
+        const mmdd = String(pinInfo.pin || '').slice(1, 5) || '0000';
+        const sidTokenHint = String(pinInfo.share_id || '').replace(/^SH-/, '').slice(0, 4).toLowerCase() || 'tok';
+        const suggestions = [
+            { alias: defaultAlias, desc: 'Default Menu' },
+            { alias: 'rsj-' + prefix + seqStr + '-' + mmdd, desc: 'Dengan Tgl' },
+            { alias: 'rsj-' + prefix + '-' + sidTokenHint, desc: 'Kode Token' },
+            { alias: prefix + seqStr + '-rsj', desc: 'Akronim' }
+        ];
+
+        let useOnlineForShare = Boolean(STATE.meta && STATE.meta.github_pages_url) || !isLocalEnv();
         let currentShortUrl = '';
+        let currentAlias = defaultAlias;
+        let lastShortStatusHtml = '';
 
         const draw = () => {
-            const activeUrl = useOnlineForShare ? onlineTargetUrl : localTargetUrl;
+            const activeUrl = useOnlineForShare ? effOnlineUrl : effLocalUrl;
             const labels = chosen.map((x) => (x.code ? x.code + ' - ' : '') + x.label);
             const waObj = global.buildWhatsAppShareUrl({
                 menuLabel: saveReq.menu_label,
@@ -1485,31 +2134,76 @@
                 itemLabels: labels,
                 longUrl: activeUrl,
                 shortUrl: currentShortUrl,
-                pin: pinInfo.pin
+                pin: isNoPinDirect ? directSatusehatPinVal : pinInfo.pin,
+                pinLabel: isDirectSatusehatPin ? 'PIN Akses 1-URL SATUSEHAT' : ''
             });
+            const previewClean = slugHelper.sanitizeCustomAlias(currentAlias) || defaultAlias;
+            const suggHtml = suggestions.map((sg) =>
+                '<div style="display:inline-flex; align-items:center; gap:5px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:6px; padding:4px 7px; font-size:11.5px;">' +
+                    '<span><b>' + esc(sg.alias) + '</b> <span style="color:#64748b;">(' + esc(sg.desc) + ')</span></span>' +
+                    '<button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px; font-size:11px;" data-apply-alias="' + esc(sg.alias) + '">Terapkan</button>' +
+                '</div>'
+            ).join('');
 
             body.innerHTML =
                 '<div style="text-align:center; padding:10px 0 14px;">' +
-                    '<div style="font-size:12px; color:#166534; font-weight:700;">PAKET SHARE TERENKRIPSI &amp; TERCATAT DI LOG</div>' +
-                    '<div class="pin-hero">' + esc(pinInfo.pin) + '</div>' +
-                    '<div style="font-size:12px; color:#475569;">Digit 1: Menu ' + esc(pinInfo.menu_code) + ' &bull; Digit 2-5: ' + esc(pinInfo.pin.slice(1, 5)) + ' &bull; Digit 6: Urutan #' + esc(pinInfo.seq_no) + '</div>' +
+                    (isNoPinDirect
+                        ? (isDirectSatusehatPin
+                            ? '<div style="font-size:12px; color:#b45309; font-weight:700;">MODE 1-URL WAJIB PIN (TERENKRIPSI AES-256-GCM &bull; JSON POLOS DIHAPUS)</div>' +
+                              '<div class="pin-hero" style="font-size:24px; letter-spacing:3px;">' + esc(directSatusehatPinVal || 'WAJIB PIN') + '</div>' +
+                              '<div style="font-size:12px; color:#475569;">ID Log: <b>' + esc(pinInfo.share_id) + '</b> &bull; Tautan 1-URL ke <code>' + esc(directMod.id) + '</code> (otomatis minta Nama, Unit, &amp; PIN ini; dapat diubah ke Tanpa PIN kapan saja di Menu 6)</div>'
+                            : '<div style="font-size:12px; color:#0369a1; font-weight:700;">MODE 1-URL SAAT INI TANPA PIN (TERCATAT DI LOG DISTRIBUSI)</div>' +
+                              '<div class="pin-hero" style="font-size:20px; letter-spacing:1px;">TANPA PIN (0 PII)</div>' +
+                              '<div style="font-size:12px; color:#475569;">ID Log: <b>' + esc(pinInfo.share_id) + '</b> &bull; Tautan mengarah langsung ke <code>' + esc(directMod.id) + '</code> (jika nanti diatur Wajib PIN di Menu 6, URL yang sama otomatis terkunci)</div>')
+                        : '<div style="font-size:12px; color:#166534; font-weight:700;">PAKET SHARE TERENKRIPSI &amp; TERCATAT DI LOG</div>' +
+                          '<div class="pin-hero">' + esc(pinInfo.pin) + '</div>' +
+                          '<div style="font-size:12px; color:#475569;">Token URL: <code>' + esc(pinInfo.share_id) + '</code> (Acak non-PIN) &bull; Digit 1: Menu ' + esc(pinInfo.menu_code) + ' &bull; Tgl: ' + esc(pinInfo.pin.slice(1, 5)) + ' &bull; #' + esc(pinInfo.seq_no) + '</div>') +
                 '</div>' +
                 '<div class="panel-card" style="background:#f8fafc; margin-bottom:12px;">' +
                     '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">' +
                         '<b>Tautan Paket Share:</b>' +
                         '<label style="font-size:12px; cursor:pointer;"><input type="checkbox" id="chkUseOnlineUrl"' + (useOnlineForShare ? ' checked' : '') + '> Gunakan URL GitHub Pages (untuk uji Penyingkat URL / Share Publik)</label>' +
                     '</div>' +
-                    '<input type="text" id="srTargetUrl" class="form-ctrl" style="width:100%; font-size:12px; margin-bottom:8px;" readonly value="' + esc(activeUrl) + '">' +
+                    '<input type="text" id="srTargetUrl" class="form-ctrl" style="width:100%; font-size:12px; margin-bottom:10px;" readonly value="' + esc(activeUrl) + '">' +
+                    '<div style="border-top:1px dashed #cbd5e1; padding-top:10px; margin-bottom:8px;">' +
+                        '<label for="srCustomAliasInp" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Alias URL Pendek Kustom (TinyURL) &mdash; Urutan Menu #' + esc(seqStr) + ':</label>' +
+                        '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+                            '<input type="text" id="srCustomAliasInp" class="form-ctrl" style="flex:1; min-width:200px; font-size:13px;" maxlength="30" value="' + esc(currentAlias) + '" placeholder="' + esc(defaultAlias) + '">' +
+                            '<span style="font-size:11.5px; color:#475569;">Pratinjau: <code id="srAliasPreviewUrl">https://tinyurl.com/' + esc(previewClean) + '</code></span>' +
+                        '</div>' +
+                        '<div style="font-size:11px; color:#64748b; margin:4px 0 8px;">Bisa diubah bebas (huruf kecil, angka, tanda hubung <code>-</code>, min 5 karakter). Tanda <code>_</code> otomatis disesuaikan ke <code>-</code> untuk TinyURL.</div>' +
+                        '<div id="srQuickSuggestions" style="background:#ffffff; border:1px solid #cbd5e1; border-radius:6px; padding:8px; margin-bottom:8px;">' +
+                            '<div style="font-size:11.5px; font-weight:700; color:#334155; margin-bottom:6px;">Saran Cepat (klik Terapkan untuk mengisi otomatis):</div>' +
+                            '<div style="display:flex; flex-wrap:wrap; gap:6px;">' + suggHtml + '</div>' +
+                        '</div>' +
+                    '</div>' +
                     '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
-                        '<button type="button" id="btnRunShortener" class="btn btn-sm btn-primary">Perpendek URL (TinyURL / da.gd)</button>' +
-                        '<span id="srShortStatus" style="font-size:12px; color:#475569;">' + (currentShortUrl ? ('Link Pendek: <b>' + esc(currentShortUrl) + '</b>') : 'Belum dipendekkan') + '</span>' +
+                        '<button type="button" id="btnRunShortenerCustom" class="btn btn-sm btn-primary">Perpendek URL (Pakai Alias)</button>' +
+                        '<button type="button" id="btnRunShortenerRandom" class="btn btn-sm btn-outline">Perpendek Acak</button>' +
+                        '<span id="srShortStatus" style="font-size:12px; color:#475569;">' +
+                            (currentShortUrl ? ('Link Pendek: <b>' + esc(currentShortUrl) + '</b>') : (lastShortStatusHtml || 'Belum dipendekkan')) +
+                        '</span>' +
                     '</div>' +
                 '</div>' +
-                '<label style="display:block; font-weight:700; margin-bottom:4px;">Pratinjau Pesan WhatsApp:</label>' +
+                (isLocalEnv() && STATE.backend && STATE.backend.mode === 'local_php' && !isNoPinDirect
+                    ? '<div class="panel-card" style="background:#ecfdf5; border:1px solid #86efac; margin-bottom:10px; padding:9px 12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
+                        '<div style="font-size:12px; color:#065f46;"><b>Agar link GitHub Pages di atas langsung bisa dibuka dari HP/perangkat lain:</b> berkas <code>data/shares/' + esc(pinInfo.share_id) + '.enc</code> sudah dibuat lokal, klik Push agar ikut terbit ke GitHub Pages.</div>' +
+                        '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                            '<button type="button" id="btnPushStaticShare" class="btn btn-sm btn-success">Push Paket Share ke GitHub Pages</button>' +
+                            '<span id="srPushStaticStatus" style="font-size:11.5px; color:#334155;"></span>' +
+                        '</div>' +
+                      '</div>'
+                    : '') +
+                '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">' +
+                    '<label style="font-weight:700; margin:0;">Pratinjau Pesan WhatsApp:</label>' +
+                    (currentShortUrl
+                        ? '<span style="font-size:11.5px; font-weight:700; color:#166534;">&#10004; Link Pendek Aktif di Pesan WA: ' + esc(currentShortUrl) + '</span>'
+                        : '<span style="font-size:11px; color:#b45309;">Klik "Perpendek URL (Pakai Alias)" di atas agar link pendek masuk ke pesan WA.</span>') +
+                '</div>' +
                 '<textarea id="srWaPreview" class="form-ctrl" rows="6" style="width:100%; font-size:12px;" readonly>' + esc(waObj.message) + '</textarea>';
 
             foot.innerHTML =
-                '<a href="' + esc(localTargetUrl) + '" target="_blank" class="btn btn-outline">Uji Buka Paket</a>' +
+                '<a href="' + esc(effLocalUrl) + '" target="_blank" class="btn btn-outline">Uji Buka Paket</a>' +
                 '<button type="button" id="btnCopyWaMsg" class="btn btn-outline">Salin Pesan + PIN</button>' +
                 '<a href="' + esc(waObj.waUrl) + '" target="_blank" rel="noopener" class="btn btn-success">Bagikan ke WhatsApp</a>' +
                 '<button type="button" id="btnDoneShare" class="btn btn-primary">Selesai</button>';
@@ -1517,21 +2211,105 @@
             $('chkUseOnlineUrl').addEventListener('change', (e) => {
                 useOnlineForShare = e.target.checked;
                 currentShortUrl = '';
+                lastShortStatusHtml = '';
                 draw();
             });
-            $('btnRunShortener').addEventListener('click', () => {
-                const st = $('srShortStatus');
-                st.textContent = 'Memendekkan URL...';
-                STATE.backend.shortenUrl(activeUrl).then((r) => {
-                    if (r && r.ok && r.short_url) {
-                        currentShortUrl = r.short_url;
-                        STATE.backend.updateShareShortUrl(pinInfo.share_id, r.short_url);
-                        draw();
-                    } else {
-                        st.innerHTML = '<span style="color:#b91c1c;">' + esc((r && r.error) || 'Gagal memendekkan URL') + '</span>';
-                    }
+
+            const pushStaticBtn = $('btnPushStaticShare');
+            if (pushStaticBtn) {
+                pushStaticBtn.addEventListener('click', () => {
+                    const stEl = $('srPushStaticStatus');
+                    pushStaticBtn.disabled = true;
+                    pushStaticBtn.textContent = 'Mengunggah ke GitHub Pages...';
+                    if (stEl) stEl.textContent = '';
+                    STATE.backend.pushSharesToGitHub().then((r) => {
+                        if (r && r.ok) {
+                            pushStaticBtn.textContent = '\u2714 Terbit ke GitHub Pages';
+                            if (stEl) stEl.innerHTML = '<span style="color:#166534; font-weight:700;">OK (' + esc(r.exported || 0) + ' vault, sha ' + esc(r.commit_sha || '') + ') &bull; Tunggu ~30 detik agar GitHub Pages aktif.</span>';
+                        } else {
+                            pushStaticBtn.disabled = false;
+                            pushStaticBtn.textContent = 'Push Paket Share ke GitHub Pages';
+                            if (stEl) stEl.innerHTML = '<span style="color:#b91c1c;">Gagal: ' + esc((r && r.error) || 'Cek koneksi GitHub') + '</span>';
+                        }
+                    }).catch((err) => {
+                        pushStaticBtn.disabled = false;
+                        pushStaticBtn.textContent = 'Push Paket Share ke GitHub Pages';
+                        if (stEl) stEl.innerHTML = '<span style="color:#b91c1c;">Error: ' + esc(err && err.message ? err.message : String(err)) + '</span>';
+                    });
+                });
+            }
+
+            const aliasInp = $('srCustomAliasInp');
+            const previewEl = $('srAliasPreviewUrl');
+            if (aliasInp) {
+                aliasInp.addEventListener('input', () => {
+                    currentAlias = aliasInp.value;
+                    const cln = slugHelper.sanitizeCustomAlias(currentAlias) || defaultAlias;
+                    if (previewEl) previewEl.textContent = 'https://tinyurl.com/' + cln;
+                });
+            }
+
+            body.querySelectorAll('[data-apply-alias]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const picked = btn.getAttribute('data-apply-alias') || defaultAlias;
+                    currentAlias = picked;
+                    if (aliasInp) aliasInp.value = picked;
+                    if (previewEl) previewEl.textContent = 'https://tinyurl.com/' + picked;
+                    const box = $('srQuickSuggestions');
+                    if (box) box.style.borderColor = '#2563eb';
                 });
             });
+
+            const runShorten = (aliasToUse, isCustom) => {
+                const st = $('srShortStatus');
+                const box = $('srQuickSuggestions');
+                if (box) box.style.borderColor = '#cbd5e1';
+                st.textContent = isCustom ? 'Memendekkan URL dengan alias kustom...' : 'Memendekkan URL secara acak...';
+                STATE.backend.shortenUrl(activeUrl, aliasToUse).then((r) => {
+                    if (r && r.ok && r.short_url) {
+                        currentShortUrl = r.short_url;
+                        const usedSlug = isCustom ? (r.alias_used || slugHelper.sanitizeCustomAlias(aliasToUse)) : '';
+                        if (usedSlug) currentAlias = usedSlug;
+                        saveReq.short_url = r.short_url;
+                        if (usedSlug) saveReq.custom_slug = usedSlug;
+                        STATE.backend.updateShareShortUrl(pinInfo.share_id, r.short_url, usedSlug);
+                        lastShortStatusHtml = '';
+                        draw();
+                    } else {
+                        const errMsg = (r && r.error) || 'Gagal memendekkan URL';
+                        const isTaken = Boolean(r && r.alias_taken);
+                        if (isTaken && box) {
+                            box.style.borderColor = '#dc2626';
+                        }
+                        lastShortStatusHtml = '<div style="margin-top:6px; padding:6px 8px; border-radius:6px; background:#fef2f2; border:1px solid #fecaca; color:#b91c1c;">' +
+                            esc(errMsg) +
+                            (isTaken ? ' <b>Pilih salah satu Saran Cepat di atas atau ubah alias Anda.</b>' : '') +
+                        '</div>';
+                        st.innerHTML = lastShortStatusHtml;
+                    }
+                });
+            };
+
+            $('btnRunShortenerCustom').addEventListener('click', () => {
+                const rawVal = aliasInp ? aliasInp.value.trim() : defaultAlias;
+                const cleanVal = slugHelper.sanitizeCustomAlias(rawVal);
+                if (!cleanVal) {
+                    const st = $('srShortStatus');
+                    st.innerHTML = '<span style="color:#b91c1c;">Isi alias kustom minimal 5 karakter (contoh: ' + esc(defaultAlias) + ') atau gunakan Perpendek Acak.</span>';
+                    return;
+                }
+                if (aliasInp && cleanVal !== rawVal) {
+                    aliasInp.value = cleanVal;
+                    currentAlias = cleanVal;
+                    if (previewEl) previewEl.textContent = 'https://tinyurl.com/' + cleanVal;
+                }
+                runShorten(cleanVal, true);
+            });
+
+            $('btnRunShortenerRandom').addEventListener('click', () => {
+                runShorten('', false);
+            });
+
             $('btnCopyWaMsg').addEventListener('click', () => {
                 navigator.clipboard.writeText(waObj.message).then(() => {
                     $('btnCopyWaMsg').textContent = 'Tersalin!';
@@ -1645,7 +2423,9 @@
             } else {
                 list.forEach((c) => {
                     const who = c.author_label || ((c.participant_name || '-') + ' (' + (c.participant_unit || '-') + ')');
-                    const isMine = (c.client_uid && c.client_uid === myUid);
+                    const isMine = (global.PortalIdentity && typeof global.PortalIdentity.isSameParticipant === 'function')
+                        ? global.PortalIdentity.isSameParticipant(c, STATE.participant)
+                        : Boolean(c.client_uid && c.client_uid === myUid);
                     html += '<div class="comment-item">' +
                         '<div class="comment-meta">' +
                             '<span><span class="comment-author-pill">' + esc(who) + '</span> &bull; ' + esc(c.created_at || '') + '</span>' +
@@ -1717,7 +2497,7 @@
                 db.addEventListener('click', () => {
                     const uid = db.getAttribute('data-del-comment');
                     if (!confirm('Hapus komentar Anda ini?')) return;
-                    STATE.backend.deleteShareAnnotation(shareId, uid, STATE.participant.client_uid, false).then((res) => {
+                    STATE.backend.deleteShareAnnotation(shareId, uid, STATE.participant.client_uid, false, STATE.participant).then((res) => {
                         if (res && res.status === 'success') {
                             STATE.shareAnnotations = STATE.shareAnnotations.filter((a) => String(a.ann_uid || a.id_highlight) !== String(uid));
                             renderCommentSlots(area, shareId, allowAnn);
@@ -1737,7 +2517,7 @@
             '<div style="margin-bottom:10px;"><label style="display:block; font-weight:700; margin-bottom:4px;">Nama Lengkap / Panggilan:</label>' +
             '<input type="text" id="swPartName" class="form-ctrl" style="width:100%;" value="' + esc(STATE.participant.name) + '"></div>' +
             '<div><label style="display:block; font-weight:700; margin-bottom:4px;">Bagian / Unit Kerja:</label>' +
-            '<input type="text" id="swPartUnit" class="form-ctrl" style="width:100%;" list="unitSuggestions" value="' + esc(STATE.participant.unit) + '"></div>';
+            '<input type="text" id="swPartUnit" class="form-ctrl" style="width:100%;" autocomplete="off" autocorrect="off" spellcheck="false" value="' + esc(STATE.participant.unit) + '"></div>';
         foot.innerHTML =
             '<button type="button" id="swCancel" class="btn btn-outline">Batal</button>' +
             '<button type="button" id="swSave" class="btn btn-primary">Simpan Identitas</button>';
@@ -1779,7 +2559,7 @@
             return;
         }
 
-        const hasPrintDocs = (pkg.konfirmasi_rs && pkg.konfirmasi_rs.length) || (pkg.temuan && pkg.temuan.length) || (pkg.keputusan && pkg.keputusan.length);
+        const hasPrintDocs = (pkg.konfirmasi_rs && pkg.konfirmasi_rs.length) || (pkg.temuan && pkg.temuan.length) || (pkg.progres && pkg.progres.length) || (pkg.keputusan && pkg.keputusan.length);
         let html = '<div class="toolbar-box no-print">' +
             '<div class="toolbar-row" style="justify-content:space-between;">' +
                 '<div><b>Peserta Rapat: ' + esc(STATE.participant.name) + ' (' + esc(STATE.participant.unit) + ')</b>' +
@@ -1792,15 +2572,31 @@
             '</div>';
 
         if (hasPrintDocs) {
-            html += '<div class="toolbar-sub">' +
-                '<button type="button" id="btnToggleShowHl" class="btn btn-sm btn-dark' + (STATE.showHl ? ' active' : '') + '">' + (STATE.showHl ? 'Highlight: Tampil' : 'Highlight: Sembunyi') + '</button>' +
-                '<button type="button" id="btnToggleShowNotes" class="btn btn-sm btn-dark' + (STATE.showNotes ? ' active' : '') + '">' + (STATE.showNotes ? 'Catatan: Tampil' : 'Catatan: Sembunyi') + '</button>' +
-                '<button type="button" id="btnToggleOtherHl" class="btn btn-sm btn-dark' + (STATE.showOtherHl ? ' active' : '') + '">' + (STATE.showOtherHl ? 'Peserta Lain: Tampil' : 'Peserta Lain: Sembunyi') + '</button>' +
-                (allowAnn
-                    ? '<button type="button" id="btnToggleStabiloMode" class="btn btn-sm btn-warn">Mode Stabilo: OFF</button>' +
-                      '<span id="hlStatusBadge" class="status-pill" style="background:#0f172a; color:#86efac; border-color:#475569;">Siap</span>' +
-                      '<button type="button" id="btnClearAllHl" class="btn btn-sm btn-danger">Hapus Stabilo Saya</button>'
-                    : '<span class="status-pill">Mode Baca Saja</span>') +
+            html += '<div class="rec-ctrl-bar">' +
+                '<div class="rec-ctrl-group">' +
+                    '<label class="rec-chk-lbl"><input type="checkbox" id="chkRecHlActive"' + (STATE.showHl ? ' checked' : '') + '> <b>Highlight / Stabilo</b></label>' +
+                    '<span class="rec-sub-chks">' +
+                        '<label><input type="checkbox" id="chkRecHlSelf"' + (STATE.showSelfHl ? ' checked' : '') + '> Sendiri</label>' +
+                        '<label><input type="checkbox" id="chkRecHlAll"' + (STATE.showOtherHl ? ' checked' : '') + '> Semua</label>' +
+                    '</span>' +
+                    (allowAnn
+                        ? '<span id="hlStatusBadge" class="status-pill" style="background:#1e293b; color:#86efac; border-color:#475569;">Siap</span>'
+                        : '<span class="status-pill">Mode Baca Saja</span>') +
+                '</div>' +
+                '<div class="rec-ctrl-group">' +
+                    '<label class="rec-chk-lbl"><input type="checkbox" id="chkRecNotesActive"' + (STATE.showNotes ? ' checked' : '') + '> <b>Catatan</b></label>' +
+                '</div>' +
+                '<div class="rec-ctrl-group">' +
+                    '<label class="rec-chk-lbl"><input type="checkbox" id="chkRecLampiran"' + (STATE.showLampiran ? ' checked' : '') + '> <b>Lampiran</b></label>' +
+                '</div>' +
+                '<div class="rec-ctrl-group">' +
+                    '<label class="rec-chk-lbl"><input type="checkbox" id="chkRecPenjelasan"' + (STATE.showPenjelasan ? ' checked' : '') + '> <b>Penjelasan</b></label>' +
+                    '<select id="selRecPenjelasanMode" class="rec-select"' + (!STATE.showPenjelasan ? ' disabled' : '') + '>' +
+                        '<option value="nonteknis"' + (STATE.audienceMode === 'nonteknis' ? ' selected' : '') + '>Manajemen</option>' +
+                        '<option value="all"' + (STATE.audienceMode === 'all' ? ' selected' : '') + '>Semua</option>' +
+                        '<option value="teknis"' + (STATE.audienceMode === 'teknis' ? ' selected' : '') + '>Teknis</option>' +
+                    '</select>' +
+                '</div>' +
             '</div>';
         }
         html += '</div>';
@@ -1811,20 +2607,27 @@
                 if (!mediaByScope[m.scope_code]) mediaByScope[m.scope_code] = [];
                 mediaByScope[m.scope_code].push(m);
             });
-            html += '<div class="print-sheet"><div class="doc-header"><h2>' + esc(pkg.menu_label) + '</h2>' +
+            html += '<div class="print-sheet"><div class="doc-header"><div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">' +
+                '<div><h2>' + esc(pkg.menu_label) + '</h2>' +
                 '<div class="meta-line">ID Paket: <b>' + esc(shareRow.share_id) + '</b> &bull; Dibuat: ' + esc(pkg.created_at_wib || '-') +
-                ' &bull; Dibuka oleh: <b>' + esc(STATE.participant.name + ' (' + STATE.participant.unit + ')') + '</b></div></div>';
+                ' &bull; Dibuka oleh: <b>' + esc(STATE.participant.name + ' (' + STATE.participant.unit + ')') + '</b></div></div>' +
+                '<button type="button" class="btn btn-sm btn-outline no-print" data-toggle-all-cards>&minus; Sembunyikan Semua</button>' +
+                '</div></div>';
             if (pkg.konfirmasi_rs && pkg.konfirmasi_rs.length) {
                 html += pkg.konfirmasi_rs.map((it, i) => buildKonfirmasiCardHtml(it, i, pkg.konfirmasi_rs.length, mediaByScope, false, true)).join('');
                 if (pkg.lampiran_krs09) {
-                    html += buildLampiranKrs09Html(pkg.lampiran_krs09, (pkg.options && pkg.options.lampiran) || 'ringkas');
+                    html += '<div class="lampiran-wrap">' + buildLampiranKrs09Html(pkg.lampiran_krs09, (pkg.options && pkg.options.lampiran) || 'ringkas') + '</div>';
                 }
             }
             if (pkg.temuan && pkg.temuan.length) {
-                html += pkg.temuan.map((it, i) => buildTemuanCardHtml(it, i, pkg.temuan.length, false)).join('');
+                html += pkg.temuan.map((it, i) => buildTemuanCardHtml(it, i, pkg.temuan.length, mediaByScope, false)).join('');
+            }
+            if (pkg.progres && pkg.progres.length) {
+                html += '<div class="progres-sub-heading">Progres Pengerjaan &amp; Roadmap Aktif</div>' +
+                    pkg.progres.map((it, i) => buildProgresCardHtml(it, i, pkg.progres.length, mediaByScope, false)).join('');
             }
             if (pkg.keputusan && pkg.keputusan.length) {
-                html += pkg.keputusan.map((it, i) => buildKeputusanCardHtml(it, i, pkg.keputusan.length, false)).join('');
+                html += pkg.keputusan.map((it, i) => buildKeputusanCardHtml(it, i, pkg.keputusan.length, mediaByScope, false)).join('');
             }
             html += '</div>';
         }
@@ -1868,19 +2671,125 @@
         }
 
         renderCommentSlots(area, shareRow.share_id, allowAnn);
+        bindCardCollapseEvents(area);
 
         if (hasPrintDocs) {
-            const modKey = (pkg.konfirmasi_rs && pkg.konfirmasi_rs.length) ? 'konfirmasi_rs' : ((pkg.temuan && pkg.temuan.length) ? 'temuan_permasalahan' : 'keputusan_perubahan');
-            if ($('btnToggleShowHl')) $('btnToggleShowHl').addEventListener('click', () => { STATE.showHl = !STATE.showHl; });
-            if ($('btnToggleShowNotes')) $('btnToggleShowNotes').addEventListener('click', () => { STATE.showNotes = !STATE.showNotes; });
-            if ($('btnToggleOtherHl')) $('btnToggleOtherHl').addEventListener('click', () => { STATE.showOtherHl = !STATE.showOtherHl; });
+            const modKey = (pkg.konfirmasi_rs && pkg.konfirmasi_rs.length) ? 'konfirmasi_rs' : ((pkg.temuan && pkg.temuan.length) ? 'temuan_permasalahan' : ((pkg.progres && pkg.progres.length) ? 'progres_kerja' : 'keputusan_perubahan'));
             initHighlighterFor(modKey, !allowAnn, true, allowAnn ? {
                 authorName: STATE.participant.name,
                 authorUnit: STATE.participant.unit,
                 storageAdapter: STATE.backend.createShareHighlighterAdapter(shareRow.share_id, STATE.participant)
             } : {});
+
+            if (allowAnn && STATE.highlighter && typeof STATE.highlighter.setStabiloMode === 'function') {
+                STATE.highlighter.setStabiloMode(STATE.showHl);
+            }
+
+            const chkHl = $('chkRecHlActive');
+            const chkSelf = $('chkRecHlSelf');
+            const chkAll = $('chkRecHlAll');
+            const chkNotes = $('chkRecNotesActive');
+            const chkLamp = $('chkRecLampiran');
+            const chkPenj = $('chkRecPenjelasan');
+            const selPenj = $('selRecPenjelasanMode');
+
+            if (chkHl) {
+                chkHl.addEventListener('change', () => {
+                    STATE.showHl = chkHl.checked;
+                    if (STATE.showHl && !STATE.showSelfHl && !STATE.showOtherHl && chkSelf) {
+                        chkSelf.checked = true;
+                        STATE.showSelfHl = true;
+                        if (STATE.highlighter && STATE.highlighter.setSelfVisibility) STATE.highlighter.setSelfVisibility(true);
+                    }
+                    document.body.classList.toggle('sb-hl-hidden', !STATE.showHl);
+                    if (STATE.highlighter && STATE.highlighter.setVisibility) {
+                        STATE.highlighter.setVisibility(STATE.showHl);
+                    }
+                    if (allowAnn && STATE.highlighter && STATE.highlighter.setStabiloMode) {
+                        STATE.highlighter.setStabiloMode(STATE.showHl);
+                    }
+                });
+            }
+            if (chkSelf) {
+                chkSelf.addEventListener('change', () => {
+                    STATE.showSelfHl = chkSelf.checked;
+                    if (!STATE.showSelfHl && chkAll && chkAll.checked) {
+                        chkAll.checked = false;
+                        STATE.showOtherHl = false;
+                        if (STATE.highlighter && STATE.highlighter.setOthersVisibility) STATE.highlighter.setOthersVisibility(false);
+                    } else if (STATE.showSelfHl && chkHl && !chkHl.checked) {
+                        chkHl.checked = true;
+                        STATE.showHl = true;
+                        if (STATE.highlighter && STATE.highlighter.setVisibility) STATE.highlighter.setVisibility(true);
+                        if (allowAnn && STATE.highlighter && STATE.highlighter.setStabiloMode) STATE.highlighter.setStabiloMode(true);
+                    }
+                    document.body.classList.toggle('sb-self-hl-hidden', !STATE.showSelfHl);
+                    if (STATE.highlighter && STATE.highlighter.setSelfVisibility) {
+                        STATE.highlighter.setSelfVisibility(STATE.showSelfHl);
+                    }
+                });
+            }
+            if (chkAll) {
+                chkAll.addEventListener('change', () => {
+                    const on = chkAll.checked;
+                    STATE.showOtherHl = on;
+                    if (on) {
+                        STATE.showSelfHl = true;
+                        if (chkSelf) chkSelf.checked = true;
+                        if (chkHl && !chkHl.checked) {
+                            chkHl.checked = true;
+                            STATE.showHl = true;
+                            if (STATE.highlighter && STATE.highlighter.setVisibility) STATE.highlighter.setVisibility(true);
+                            if (allowAnn && STATE.highlighter && STATE.highlighter.setStabiloMode) STATE.highlighter.setStabiloMode(true);
+                        }
+                        if (STATE.highlighter && STATE.highlighter.setSelfVisibility) STATE.highlighter.setSelfVisibility(true);
+                    }
+                    document.body.classList.toggle('sb-self-hl-hidden', !STATE.showSelfHl);
+                    document.body.classList.toggle('sb-other-hl-hidden', !STATE.showOtherHl);
+                    if (STATE.highlighter && STATE.highlighter.setOthersVisibility) {
+                        STATE.highlighter.setOthersVisibility(STATE.showOtherHl);
+                    }
+                });
+            }
+            if (chkNotes) {
+                chkNotes.addEventListener('change', () => {
+                    STATE.showNotes = chkNotes.checked;
+                    document.body.classList.toggle('sb-notes-hidden', !STATE.showNotes);
+                    if (STATE.highlighter && STATE.highlighter.setNotesVisibility) {
+                        STATE.highlighter.setNotesVisibility(STATE.showNotes);
+                    }
+                });
+            }
+            if (chkLamp) {
+                chkLamp.addEventListener('change', () => {
+                    STATE.showLampiran = chkLamp.checked;
+                    STATE.showSs = chkLamp.checked;
+                    document.body.classList.toggle('sb-lampiran-hidden', !STATE.showLampiran);
+                    document.body.classList.toggle('sb-ss-hidden', !STATE.showLampiran);
+                });
+            }
+            if (chkPenj) {
+                chkPenj.addEventListener('change', () => {
+                    STATE.showPenjelasan = chkPenj.checked;
+                    document.body.classList.toggle('sb-penjelasan-hidden', !STATE.showPenjelasan);
+                    if (selPenj) selPenj.disabled = !STATE.showPenjelasan;
+                });
+            }
+            if (selPenj) {
+                selPenj.addEventListener('change', () => {
+                    STATE.audienceMode = selPenj.value || 'nonteknis';
+                    applyAudienceBodyClasses();
+                });
+            }
         }
     }
 
     global.addEventListener('DOMContentLoaded', boot);
+    global.addEventListener('message', (ev) => {
+        if (!isTrustedChildOrigin(ev.origin)) return;
+        const msg = ev.data;
+        if (msg && typeof msg === 'object' && msg.type === 'SIMRS_SATUSEHAT_READY') {
+            sendAuthToSatusehatIframe($('uatEmbedIframe'));
+        }
+    });
 })(window);
