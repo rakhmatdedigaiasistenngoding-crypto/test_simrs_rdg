@@ -55,7 +55,9 @@
             kepSearch: '',
             kepTab: 'all',
             lapSearch: '',
-            lapCat: ''
+            lapCat: '',
+            mbSearch: '',
+            mbCat: ''
         },
         activeReportPreview: null,
         activeUatId: 'simrs-satusehat',
@@ -736,7 +738,9 @@
             { id: 'uat',           label: '6. Portal SATUSEHAT & UAT', badge: c.uat || 0 },
             { section: 'Distribusi & Cloud' },
             { id: 'log_share',     label: 'Riwayat & Log Share', badge: '' },
-            { id: 'settings',      label: 'Pengaturan Cloud Sync', badge: '' }
+            { id: 'settings',      label: 'Pengaturan Cloud Sync', badge: '' },
+            { section: 'Panduan & Bantuan' },
+            { id: 'manual_book',   label: 'Manual Book Portal', badge: c.manual_book || (STATE.master.manual_book && Array.isArray(STATE.master.manual_book.sections) ? STATE.master.manual_book.sections.length : '') }
         ];
         const nav = $('sbNav');
         nav.innerHTML = items.map((it) => {
@@ -771,7 +775,8 @@
             sak_3s: ['5. Website Standar Asuhan Keperawatan (SAK 3S PPNI)', 'Katalog 149 Diagnosis SDKI, SLKI, & SIKI'],
             uat: ['6. Portal SATUSEHAT & Pusat UAT (Extensible)', 'Web Mandiri SATUSEHAT (Tanpa PIN / Terintegrasi Portal) + Modul UAT'],
             log_share: ['Riwayat & Log Distribusi Share', 'Audit trail lengkap: waktu, menu, item terpilih, penerima, link & PIN 6 digit'],
-            settings: ['Pengaturan Sinkronisasi Cloud & Stabilo', 'Konfigurasi Google Apps Script untuk Stabilo + Share Lintas Perangkat']
+            settings: ['Pengaturan Sinkronisasi Cloud & Stabilo', 'Konfigurasi Google Apps Script untuk Stabilo + Share Lintas Perangkat'],
+            manual_book: ['Manual Book Operasional Portal', 'Panduan lengkap penggunaan fitur portal, keamanan PIN, & cara berbagi link']
         };
         const t = titles[menuId] || ['Portal', ''];
         $('pageTitle').textContent = t[0];
@@ -787,6 +792,7 @@
         else if (menuId === 'uat') renderUatMenu(area);
         else if (menuId === 'log_share') renderLogShareMenu(area);
         else if (menuId === 'settings') renderSettingsMenu(area);
+        else if (menuId === 'manual_book') renderManualBookMenu(area);
     }
 
     // ---- Helper Init Highlighter ----
@@ -912,6 +918,10 @@
             (STATE.master.laporan_index || []).forEach((r) => {
                 const hay = (r.judul + ' ' + r.kategori + ' ' + r.bundle).toLowerCase();
                 if (hay.includes(q)) hits.push({ menu: 'laporan', badge: 'Laporan', code: r.id_laporan, title: r.judul });
+            });
+            ((STATE.master.manual_book && STATE.master.manual_book.sections) || []).forEach((s) => {
+                const hay = (s.code + ' ' + s.title + ' ' + s.summary + ' ' + (s.steps || []).join(' ')).toLowerCase();
+                if (hay.includes(q)) hits.push({ menu: 'manual_book', badge: 'Manual', code: s.code, title: s.title });
             });
             searchHtml = '<div class="panel-card"><h3 style="margin:0 0 10px;">Hasil Pencarian Global ("' + esc(STATE.filters.globalQuery) + '"): ' + hits.length + ' item</h3>';
             if (!hits.length) {
@@ -1825,10 +1835,10 @@
                 '<hr style="margin:18px 0; border:none; border-top:1px solid #e2e8f0;">' +
                 '<h4 style="margin-top:0; color:#0f766e;">Cara 1: Panduan Pasang Google Apps Script (1 Kali Setup &mdash; 0&times; Push Selamanya)</h4>' +
                 '<ol style="font-size:13px; color:#334155; padding-left:20px; line-height:1.65;">' +
-                    '<li>Buka Google Sheets baru di akun Google Anda, lalu klik menu <b>Extensions &rarr; Apps Script</b>.</li>' +
-                    '<li>Salin seluruh isi skrip <code>ai_simrs/tools/test_simrs_rdg_sync_apps_script.gs</code> ke editor Apps Script.</li>' +
-                    '<li>Ganti baris <code>SYNC_TOKEN</code> dengan token pemilik (klik tombol <b>Salin Sync Token</b> di atas).</li>' +
-                    '<li>Klik <b>Deploy &rarr; New deployment &rarr; Web app</b> (Execute as: <b>Me</b>, Who has access: <b>Anyone</b>), lalu tempel URL <code>.../exec</code> ke kolom di atas &amp; ke <code>.test_simrs_rdg_secret.json</code> (lalu jalankan <code>sync_test_simrs_rdg.php --push</code> sekali saja).</li>' +
+                    '<li>Buka Google Sheets baru dengan mengklik tautan langsung <a href="https://sheets.new" target="_blank" rel="noopener"><b>https://sheets.new</b></a> (atau daftar file <a href="https://docs.google.com/spreadsheets/" target="_blank" rel="noopener">Google Sheets</a>), lalu pada menu atas Google Sheets klik <b>Extensions &rarr; Apps Script</b> (tab baru editor akan terbuka).</li>' +
+                    '<li>Hapus isi bawaan editor Apps Script (<code>function myFunction() {}</code>), lalu tempel seluruh isi berkas <code>ai_simrs/tools/test_simrs_rdg_sync_apps_script.gs</code> dan tekan ikon Simpan (disket) / <code>Ctrl+S</code>.</li>' +
+                    '<li>Klik tombol <b>Salin Sync Token</b> di atas, lalu tempel menggantikan teks <code>TEMPEL_SYNC_TOKEN_DARI_SECRET_JSON</code> pada baris <code>var SYNC_TOKEN = \'...\';</code>.</li>' +
+                    '<li>Klik <b>Deploy &rarr; New deployment &rarr; ikon Gerigi (Select type) &rarr; Web app</b>, atur Execute as: <b>Me</b> dan Who has access: <b>Anyone</b>, klik <b>Deploy</b> &rarr; <b>Authorize access</b> (jika muncul peringatan Google belum terverifikasi, klik <b>Advanced &rarr; Go to ... (unsafe) &rarr; Allow</b>), lalu salin URL <code>.../exec</code> ke kolom di atas &amp; klik <b>Simpan URL Apps Script</b> lalu <b>Uji Koneksi Apps Script</b> (hingga hijau <b>TERHUBUNG!</b>).</li>' +
                 '</ol>' +
                 '<hr style="margin:18px 0; border:none; border-top:1px solid #e2e8f0;">' +
                 '<h4>Cara 2 (Tanpa Server): Link Mandiri <code>#pkg=...</code> Langsung di URL</h4>' +
@@ -1893,6 +1903,326 @@
                 }
             });
         });
+    }
+
+    // ---- MENU BAWAH: Manual Book Operasional Portal (Terbarukan JSON + Aset Visual & Peta Proyek) ----
+    function formatMbInlineHtml(raw) {
+        const safe = esc(String(raw || ''));
+        const tokens = [];
+        const hold = (htmlSnippet) => {
+            const idx = tokens.length;
+            tokens.push(htmlSnippet);
+            return '\u0000TOK_' + idx + '\u0000';
+        };
+        let s = safe.replace(/(https?:\/\/[^\s<>"')`]+)/g, (m, url) => {
+            let cleanUrl = url;
+            let trail = '';
+            while (/[.,;:!?]$/.test(cleanUrl)) {
+                trail = cleanUrl.slice(-1) + trail;
+                cleanUrl = cleanUrl.slice(0, -1);
+            }
+            return hold('<a class="mb-ext-link" href="' + cleanUrl + '" target="_blank" rel="noopener">' + cleanUrl + '</a>') + trail;
+        });
+        s = s.replace(/`([^`]+)`/g, (m, codeTxt) => hold('<code>' + codeTxt + '</code>'));
+        s = s.replace(/\*\*([^*]+)\*\*/g, (m, boldTxt) => '<b>' + boldTxt + '</b>');
+        s = s.replace(/\*([^*\n]+)\*/g, (m, emTxt) => '<em>' + emTxt + '</em>');
+        for (let pass = 0; pass < 4 && s.indexOf('\u0000TOK_') !== -1; pass++) {
+            s = s.replace(/\u0000TOK_(\d+)\u0000/g, (m, i) => tokens[Number(i)] || '');
+        }
+        return s;
+    }
+
+    function openMbZoomModal(src, title, caption) {
+        const modal = $('mbZoomModal');
+        const img = $('mbZoomImg');
+        if (!modal || !img || !src) return;
+        let zoomScale = 1;
+        const applyScale = () => {
+            img.style.width = Math.round(zoomScale * 100) + '%';
+            img.style.maxWidth = zoomScale > 1 ? 'none' : '100%';
+            if ($('mbZoomPct')) $('mbZoomPct').textContent = Math.round(zoomScale * 100) + '%';
+        };
+        img.src = src;
+        if ($('mbZoomTitle')) $('mbZoomTitle').textContent = title || 'Pratinjau Gambar Manual Book';
+        if ($('mbZoomCaption')) $('mbZoomCaption').textContent = caption || '';
+        applyScale();
+        modal.classList.remove('hidden');
+        modal.setAttribute('aria-hidden', 'false');
+        $('btnMbZoomIn').onclick = () => { zoomScale = Math.min(2.5, +(zoomScale + 0.25).toFixed(2)); applyScale(); };
+        $('btnMbZoomOut').onclick = () => { zoomScale = Math.max(0.5, +(zoomScale - 0.25).toFixed(2)); applyScale(); };
+        $('btnMbZoomReset').onclick = () => { zoomScale = 1; applyScale(); };
+        $('btnCloseMbZoom').onclick = () => { modal.classList.add('hidden'); modal.setAttribute('aria-hidden', 'true'); };
+        modal.onclick = (e) => { if (e.target === modal) { modal.classList.add('hidden'); modal.setAttribute('aria-hidden', 'true'); } };
+    }
+
+    function renderManualBookMenu(area) {
+        const mb = (STATE.master && STATE.master.manual_book) || {};
+        const meta = mb.meta || {};
+        const allSecs = Array.isArray(mb.sections) ? mb.sections : [];
+        const projMods = Array.isArray(mb.project_modules) ? mb.project_modules : [];
+        const modInv = Array.isArray(mb.module_inventory) ? mb.module_inventory : [];
+        const envCounts = mb.env_counts || { utama_only: 0, kombinasi: 0, sandbox_only: 0, spinoff_portal: 0, total: modInv.length };
+        const projTotals = mb.project_totals || {};
+        const cats = Array.from(new Set(allSecs.map((s) => s.category || 'Umum')));
+        const q = (STATE.filters.mbSearch || '').trim().toLowerCase();
+        const cat = STATE.filters.mbCat || '';
+        const filtered = allSecs.filter((s) => {
+            if (cat && s.category !== cat) return false;
+            if (!q) return true;
+            const assetsHay = Array.isArray(s.doc_assets) ? s.doc_assets.map((a) => (a.label || '') + ' ' + (a.path || '') + ' ' + (a.desc || '')).join(' ') : '';
+            const hay = (
+                String(s.code || '') + ' ' +
+                String(s.category || '') + ' ' +
+                String(s.audience || '') + ' ' +
+                String(s.title || '') + ' ' +
+                String(s.summary || '') + ' ' +
+                String(s.prerequisites || '') + ' ' +
+                assetsHay + ' ' +
+                (Array.isArray(s.steps) ? s.steps.join(' ') : '') + ' ' +
+                (Array.isArray(s.notes) ? s.notes.join(' ') : '')
+            ).toLowerCase();
+            return hay.includes(q);
+        });
+
+        const renderStepItemHtml = (txt) => {
+            const clean = String(txt || '').trim();
+            if (/^---\s*.*\s*---$/.test(clean)) {
+                return '<li class="mb-subdivider">' + formatMbInlineHtml(clean.replace(/^---\s*|\s*---$/g, '')) + '</li>';
+            }
+            const mNum = clean.match(/^(\d+\))\s+([\s\S]+)$/);
+            if (mNum) {
+                return '<li><span class="mb-step-num">' + esc(mNum[1]) + '</span>' + formatMbInlineHtml(mNum[2]) + '</li>';
+            }
+            return '<li>' + formatMbInlineHtml(clean) + '</li>';
+        };
+
+        const renderInner = (mediaMap) => {
+            area.innerHTML =
+                '<div class="toolbar-box no-print">' +
+                    '<div class="toolbar-row">' +
+                        '<b>' + esc(meta.title || 'Manual Book Operasional Portal') + ' (' + filtered.length + ' / ' + allSecs.length + ' Bab)</b>' +
+                        '<button type="button" id="btnPrintManualBook" class="btn btn-sm btn-success">Cetak / Simpan PDF</button>' +
+                        (filtered.length ? '<button type="button" class="btn btn-sm btn-dark" data-toggle-all-cards>&minus; Sembunyikan Semua</button>' : '') +
+                    '</div>' +
+                    '<div class="toolbar-sub">' +
+                        '<span class="status-pill" style="background:#0f172a; color:#fde047; border-color:#475569;">Versi: ' + esc(meta.version || 'v2.0') + ' &bull; Update: ' + esc(meta.updated_at || '-') + '</span>' +
+                        '<span style="font-size:11.5px; color:#cbd5e1;">Sumber otomatis: <code>' + esc(meta.source_hint || 'ai_simrs/tools/test_simrs_rdg_manual_book.json') + '</code></span>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="filter-bar no-print">' +
+                    '<input type="search" id="mbSearch" class="form-ctrl search-grow" placeholder="Cari panduan fitur, https://sheets.new, PIN, #pkg=, Apps Script, Stabilo, Modul..." value="' + esc(STATE.filters.mbSearch) + '">' +
+                    '<select id="mbCatFilter" class="form-ctrl"><option value="">Semua Topik (' + cats.length + ')</option>' +
+                        cats.map((c) => '<option value="' + esc(c) + '"' + (cat === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') +
+                    '</select>' +
+                '</div>' +
+                '<div class="print-sheet">' +
+                    '<div class="doc-header mb-cover-bar">' +
+                        '<div style="flex:1; min-width:220px;">' +
+                            '<h2>' + esc(meta.title || 'Manual Book Operasional Portal Terpadu SIMRS') + '</h2>' +
+                            '<div class="meta-line">' + esc(meta.subtitle || '') + ' &bull; ' + esc(meta.maintained_by || 'Tim IT RSJD Lampung') + '</div>' +
+                        '</div>' +
+                        '<div class="mb-cover-logos">' +
+                            '<img src="assets/img/Lampung_logo.png" alt="Logo Pemprov Lampung" onerror="this.style.display=\'none\'">' +
+                            '<img src="assets/img/logo_RSJ_Baru.png" alt="Logo RSJD Provinsi Lampung" onerror="this.style.display=\'none\'">' +
+                        '</div>' +
+                    '</div>' +
+                    (filtered.length > 1
+                        ? '<div class="mb-toc-box no-print"><div class="mb-toc-title">Daftar Isi Cepat (' + filtered.length + ' Bab):</div><div class="mb-toc-pills">' +
+                            filtered.map((s) => '<button type="button" class="mb-toc-pill" data-mb-toc="' + esc(s.code) + '"><b>' + esc(s.code) + '</b> ' + esc(s.title) + '</button>').join('') +
+                          '</div></div>'
+                        : '') +
+                    (filtered.length
+                        ? filtered.map((sec) => {
+                            const steps = Array.isArray(sec.steps) ? sec.steps : [];
+                            const notes = Array.isArray(sec.notes) ? sec.notes : [];
+                            const docAssets = Array.isArray(sec.doc_assets) ? sec.doc_assets : [];
+                            const bCls = sec.badge_cls || 'badge-info';
+                            const ssHtml = renderMediaGalleryHtml(sec.code, 'umum', mediaMap, '', 'Gambar Panduan Visual ' + sec.code + ' (0 PII &mdash; Klik gambar untuk perbesar)');
+                            return '<div class="portal-doc-card mb-sec-card" id="mbCard_' + esc(sec.code) + '">' +
+                                '<div class="card-head">' +
+                                    '<div class="card-title-wrap">' +
+                                        '<span class="kode-pill">' + esc(sec.code) + '</span> ' + esc(sec.title) +
+                                    '</div>' +
+                                    '<div class="card-head-actions">' +
+                                        '<span class="badge badge-info">' + esc(sec.category || 'Umum') + '</span>' +
+                                        (sec.badge ? '<span class="badge ' + esc(bCls) + '">' + esc(sec.badge) + '</span>' : '') +
+                                        '<button type="button" class="btn-collapse-card no-print" data-collapse-card aria-expanded="true">&minus; Sembunyikan</button>' +
+                                    '</div>' +
+                                '</div>' +
+                                '<div class="card-body-collapse">' +
+                                    ((sec.audience || sec.prerequisites || sec.expected_result)
+                                        ? '<div class="mb-meta-grid">' +
+                                            (sec.audience ? '<div class="mb-meta-pill"><strong>Target Pembaca</strong>' + esc(sec.audience) + '</div>' : '') +
+                                            (sec.prerequisites ? '<div class="mb-meta-pill"><strong>Prasyarat Sebelum Mulai</strong>' + formatMbInlineHtml(sec.prerequisites) + '</div>' : '') +
+                                            (sec.expected_result ? '<div class="mb-meta-pill"><strong>Tanda Berhasil di Layar</strong>' + formatMbInlineHtml(sec.expected_result) + '</div>' : '') +
+                                          '</div>'
+                                        : '') +
+                                    '<p class="mb-summary">' + formatMbInlineHtml(sec.summary || '') + '</p>' +
+                                    (steps.length ? '<ol class="mb-steps-list">' + steps.map(renderStepItemHtml).join('') + '</ol>' : '') +
+                                    ssHtml +
+                                    (ssHtml ? '<div class="mb-zoom-hint no-print">Tip: Klik gambar di atas untuk memperbesar / Zoom-In ke detail tombolnya.</div>' : '') +
+                                    (docAssets.length
+                                        ? '<div class="mb-doc-assets"><div class="mb-doc-assets-title">Dokumen &amp; Aset Pendukung Terkait (' + docAssets.length + ' rujukan):</div>' +
+                                            docAssets.map((da) => '<div class="mb-asset-row"><span class="mb-asset-tag">' + esc(da.type || 'DOK') + '</span> <b>' + esc(da.label || da.path || '') + '</b>' + (da.path ? ' <code>' + esc(da.path) + '</code>' : '') + (da.desc ? ' &mdash; <span>' + formatMbInlineHtml(da.desc) + '</span>' : '') + '</div>').join('') +
+                                          '</div>'
+                                        : '') +
+                                    (notes.length ? '<div class="mb-note-box"><b>Catatan Penting &amp; Pemecahan Masalah:</b><ul>' + notes.map((n) => '<li>' + formatMbInlineHtml(n) + '</li>').join('') + '</ul></div>' : '') +
+                                    (sec.jump_menu || sec.action_share || sec.external_url
+                                        ? '<div class="mb-shortcut-row no-print">' +
+                                            (sec.jump_menu ? '<button type="button" class="btn btn-sm btn-outline" data-mb-jump="' + esc(sec.jump_menu) + '">Buka Menu Terkait &rarr;</button>' : '') +
+                                            (sec.action_share ? '<button type="button" class="btn btn-sm btn-primary" data-mb-share="' + esc(sec.action_share) + '">Buka Modal Share Builder</button>' : '') +
+                                            (sec.external_url ? '<a class="btn btn-sm btn-success" href="' + esc(sec.external_url) + '" target="_blank" rel="noopener">Buka Tautan Tujuan &nearr;</a>' : '') +
+                                          '</div>'
+                                        : '') +
+                                '</div>' +
+                            '</div>';
+                        }).join('')
+                        : '<div class="panel-card">Tidak ada bab Manual Book yang cocok dengan kata kunci pencarian.</div>') +
+                    ((modInv.length || projMods.length) && !q
+                        ? '<div class="portal-doc-card mb-sec-card" id="mbProjectIndex">' +
+                            '<div class="card-head">' +
+                                '<div class="card-title-wrap"><span class="kode-pill tem">PETA LENGKAP MODUL</span> Inventaris Seluruh Modul SIMRS: Utama Asli vs Kombinasi vs Sandbox &amp; Portal (' + esc(envCounts.total || modInv.length) + ' Modul)</div>' +
+                                '<div class="card-head-actions">' +
+                                    '<span class="badge badge-env-utama">Utama: ' + esc(envCounts.utama_only || 0) + '</span>' +
+                                    '<span class="badge badge-env-kombinasi">Kombinasi: ' + esc(envCounts.kombinasi || 0) + '</span>' +
+                                    '<span class="badge badge-env-sandbox">Sandbox: ' + esc(envCounts.sandbox_only || 0) + '</span>' +
+                                    '<span class="badge badge-env-spinoff">Spinoff: ' + esc(envCounts.spinoff_portal || 0) + '</span>' +
+                                    '<button type="button" class="btn-collapse-card no-print" data-collapse-card aria-expanded="true">&minus; Sembunyikan</button>' +
+                                '</div>' +
+                            '</div>' +
+                            '<div class="card-body-collapse">' +
+                                '<p class="mb-summary">Peta di bawah mencakup <b>seluruh modul proyek SIM-RSJ-NEW</b> baik yang sudah berjalan di <b>Sistem Utama Asli</b>, yang berstatus <b>Kombinasi (Sandbox-Main Bridge / Hasil Merge)</b>, maupun yang baru ada <b>Hanya di Sandbox Pengembangan</b>, beserta aset <code>' + esc(projTotals.docs || 0) + ' Dok &bull; ' + esc(projTotals.code || 0) + ' Kode &bull; ' + esc(projTotals.screenshots || 0) + ' SS &bull; ' + esc(projTotals.doc_assets || 0) + ' PDF/Word</code>.</p>' +
+                                (modInv.length
+                                    ? '<div class="mb-env-bar no-print" id="mbEnvFilterBar">' +
+                                        '<button type="button" class="mb-env-btn' + (!STATE.filters.mbEnv ? ' active' : '') + '" data-mb-env="">Semua (' + esc(envCounts.total || modInv.length) + ')</button>' +
+                                        '<button type="button" class="mb-env-btn' + (STATE.filters.mbEnv === 'UTAMA_ONLY' ? ' active' : '') + '" data-mb-env="UTAMA_ONLY">Hanya di Utama (' + esc(envCounts.utama_only || 0) + ')</button>' +
+                                        '<button type="button" class="mb-env-btn' + (STATE.filters.mbEnv === 'KOMBINASI' ? ' active' : '') + '" data-mb-env="KOMBINASI">Kombinasi Sandbox + Utama (' + esc(envCounts.kombinasi || 0) + ')</button>' +
+                                        '<button type="button" class="mb-env-btn' + (STATE.filters.mbEnv === 'SANDBOX_ONLY' ? ' active' : '') + '" data-mb-env="SANDBOX_ONLY">Hanya di Sandbox (' + esc(envCounts.sandbox_only || 0) + ')</button>' +
+                                        '<button type="button" class="mb-env-btn' + (STATE.filters.mbEnv === 'SPINOFF_PORTAL' ? ' active' : '') + '" data-mb-env="SPINOFF_PORTAL">Portal Web Spinoff (' + esc(envCounts.spinoff_portal || 0) + ')</button>' +
+                                        '<input type="search" id="mbInvSearchInp" class="form-ctrl" style="min-width:210px; flex:1;" placeholder="Saring modul, controller (apotek, dokter, sb_mpp), atau folder..." value="' + esc(STATE.filters.mbInvSearch || '') + '">' +
+                                      '</div>' +
+                                      '<div class="mb-mod-grid" id="mbInvGrid">' +
+                                        modInv.filter((it) => {
+                                            if (STATE.filters.mbEnv && it.env_type !== STATE.filters.mbEnv) return false;
+                                            const iq = (STATE.filters.mbInvSearch || '').trim().toLowerCase();
+                                            if (!iq) return true;
+                                            const hayInv = [it.name, it.env_label, it.substatus, it.description, (it.main_controllers || []).join(' '), (it.sandbox_dirs || []).join(' ')].join(' ').toLowerCase();
+                                            return hayInv.includes(iq);
+                                        }).map((it) => {
+                                            const c = it.counts || {};
+                                            const ctrls = Array.isArray(it.main_controllers) ? it.main_controllers : [];
+                                            const sbs = Array.isArray(it.sandbox_dirs) ? it.sandbox_dirs : [];
+                                            return '<div class="mb-mod-card" data-env-type="' + esc(it.env_type) + '">' +
+                                                '<div class="mb-mod-head">' +
+                                                    '<h4 style="flex:1; min-width:140px;">' + esc(it.name) + '</h4>' +
+                                                    '<span class="badge ' + esc(it.env_cls || 'badge-muted') + '">' + esc(it.env_label) + '</span>' +
+                                                '</div>' +
+                                                '<div class="mb-mod-sub">' + esc(it.substatus || '') + '</div>' +
+                                                '<div style="font-size:11.5px; color:#475569; margin-bottom:5px;">' + esc(it.description || '') + '</div>' +
+                                                (ctrls.length ? '<div style="font-size:11px; color:#0f172a; margin-bottom:2px;"><b>Utama:</b> <code>application/controllers/' + esc(ctrls.join(', ')) + '</code></div>' : '') +
+                                                (sbs.length ? '<div style="font-size:11px; color:#0f172a; margin-bottom:2px;"><b>Sandbox:</b> <code>ai_simrs/sandbox/active/' + esc(sbs.join(', ')) + '</code></div>' : '') +
+                                                '<div class="mb-mod-stats">' +
+                                                    (c.controllers ? '<span class="badge badge-info">Ctrl: ' + esc(c.controllers) + '</span>' : '') +
+                                                    (c.views ? '<span class="badge badge-muted">View: ' + esc(c.views) + '</span>' : '') +
+                                                    (c.models ? '<span class="badge badge-muted">Model: ' + esc(c.models) + '</span>' : '') +
+                                                    (c.sandbox ? '<span class="badge badge-sedang">Sandbox/Web: ' + esc(c.sandbox) + '</span>' : '') +
+                                                    (c.docs ? '<span class="badge badge-ok">Dok: ' + esc(c.docs) + '</span>' : '') +
+                                                '</div>' +
+                                            '</div>';
+                                        }).join('') +
+                                      '</div>'
+                                    : '') +
+                                (projMods.length
+                                    ? '<details style="margin-top:14px;"><summary style="cursor:pointer; font-weight:700; font-size:12.5px; color:#0f766e;">Ringkasan 9 Domain Pengetahuan, Tabel Database, &amp; Inventaris Aset (' + projMods.length + ' Domain)</summary><div class="mb-mod-grid">' +
+                                        projMods.map((pm) => '<div class="mb-mod-card">' +
+                                            '<h4>' + esc(pm.label) + '</h4>' +
+                                            '<div style="font-size:11.5px; color:#475569;">Pengguna: ' + esc(pm.audience || '-') + '</div>' +
+                                            '<div class="mb-mod-stats">' +
+                                                '<span class="badge badge-info">' + esc(pm.docs_count) + ' Catatan/Rancangan</span>' +
+                                                '<span class="badge badge-muted">' + esc(pm.code_count) + ' Kode</span>' +
+                                                '<span class="badge badge-ok">' + esc(pm.ss_count) + ' SS</span>' +
+                                                '<span class="badge badge-sedang">' + esc(pm.asset_count) + ' PDF/Word</span>' +
+                                            '</div>' +
+                                            (Array.isArray(pm.db_tables) && pm.db_tables.length ? '<div style="font-size:11px; color:#334155;"><b>Tabel DB:</b> <code>' + esc(pm.db_tables.slice(0, 4).join('</code>, <code>')) + '</code></div>' : '') +
+                                        '</div>').join('') +
+                                      '</div></details>'
+                                    : '') +
+                            '</div>' +
+                          '</div>'
+                        : '') +
+                '</div>';
+
+            const inp = $('mbSearch');
+            if (inp) {
+                inp.addEventListener('input', () => {
+                    STATE.filters.mbSearch = inp.value;
+                    renderManualBookMenu(area);
+                    const r = $('mbSearch');
+                    if (r) { r.focus(); r.setSelectionRange(r.value.length, r.value.length); }
+                });
+            }
+            if ($('mbCatFilter')) {
+                $('mbCatFilter').addEventListener('change', (e) => {
+                    STATE.filters.mbCat = e.target.value;
+                    renderManualBookMenu(area);
+                });
+            }
+            if ($('btnPrintManualBook')) {
+                $('btnPrintManualBook').addEventListener('click', () => global.print());
+            }
+            area.querySelectorAll('[data-mb-toc]').forEach((b) => {
+                b.addEventListener('click', () => {
+                    const card = $('mbCard_' + b.getAttribute('data-mb-toc'));
+                    if (card) {
+                        if (card.classList.contains('is-collapsed')) {
+                            card.classList.remove('is-collapsed');
+                            const colBtn = card.querySelector('[data-collapse-card]');
+                            if (colBtn) { colBtn.innerHTML = '&minus; Sembunyikan'; colBtn.setAttribute('aria-expanded', 'true'); }
+                        }
+                        card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                });
+            });
+            area.querySelectorAll('[data-mb-jump]').forEach((b) => {
+                b.addEventListener('click', () => navigate(b.getAttribute('data-mb-jump')));
+            });
+            area.querySelectorAll('[data-mb-share]').forEach((b) => {
+                b.addEventListener('click', () => openShareBuilderModal(parseInt(b.getAttribute('data-mb-share'), 10) || 1));
+            });
+            area.querySelectorAll('.mb-sec-card .ss-img').forEach((imgEl) => {
+                imgEl.addEventListener('click', () => {
+                    const capEl = imgEl.parentElement ? imgEl.parentElement.querySelector('.ss-caption') : null;
+                    openMbZoomModal(imgEl.src, imgEl.alt || 'Tangkapan Layar Panduan', capEl ? capEl.innerText : '');
+                });
+            });
+            area.querySelectorAll('[data-mb-env]').forEach((b) => {
+                b.addEventListener('click', () => {
+                    STATE.filters.mbEnv = b.getAttribute('data-mb-env') || '';
+                    renderManualBookMenu(area);
+                    const p = $('mbProjectIndex');
+                    if (p) p.scrollIntoView({ behavior: 'instant', block: 'start' });
+                });
+            });
+            const invSearch = $('mbInvSearchInp');
+            if (invSearch) {
+                invSearch.addEventListener('input', () => {
+                    STATE.filters.mbInvSearch = invSearch.value;
+                    renderManualBookMenu(area);
+                    const r2 = $('mbInvSearchInp');
+                    if (r2) { r2.focus(); r2.setSelectionRange(r2.value.length, r2.value.length); }
+                });
+            }
+            bindCardCollapseEvents(area);
+        };
+
+        renderInner(buildMediaMapFromVault(STATE.mediaVault));
+        if (!STATE.mediaVault) {
+            ensureMediaVault().then((v) => {
+                if (STATE.activeMenu === 'manual_book') {
+                    renderInner(buildMediaMapFromVault(v));
+                }
+            });
+        }
     }
 
     // ---- MODAL SHARE BUILDER (PIN 6 DIGIT + SELECTIVE ENVELOPE + SHORTENER + WA) ----

@@ -2,9 +2,9 @@
     "portal_name": "test_simrs_rdg",
     "title": "Portal Terpadu Audit, DevHub, SAK 3S & UAT SIMRS RSJD Provinsi Lampung",
     "version": "v1.0",
-    "generated_at": "11 Des 2026 07:18 WIB",
+    "generated_at": "11 Des 2026 11:12 WIB",
     "github_pages_url": "https://rakhmatdedigaiasistenngoding-crypto.github.io/test_simrs_rdg/",
-    "apps_script_url": "",
+    "apps_script_url": "https://script.google.com/macros/s/AKfycbx12Yfcrdo4gdLs3WYtCiQ_a8tOU6Zwna3zImHN9V3FmTXyYuYgMYsu54ugxumORWjk/exec",
     "menu_codes": {
         "1": {
             "key": "konfirmasi_rs",
@@ -43,6 +43,7 @@
         "laporan": 38,
         "uat": 4,
         "highlights": 49,
-        "media_ss": 29
+        "media_ss": 38,
+        "manual_book": 11
     }
 }

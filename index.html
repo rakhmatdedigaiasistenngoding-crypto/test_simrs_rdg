@@ -4,7 +4,11 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Portal Terpadu SIMRS RSJD Provinsi Lampung — test_simrs_rdg</title>
-    <link rel="stylesheet" href="assets/portal.css?v=20261210i">
+    <link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32x32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="assets/img/favicon-16x16.png">
+    <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+    <link rel="stylesheet" href="assets/portal.css?v=20261211f">
 </head>
 <body>
     <!-- GERBANG PIN TERENKRIPSI -->
@@ -101,11 +105,32 @@
         </div>
     </div>
 
+    <div id="mbZoomModal" class="modal-backdrop hidden no-print" aria-hidden="true">
+        <div class="modal-box mb-zoom-modal-box">
+            <div class="modal-head">
+                <h3 id="mbZoomTitle">Pratinjau Gambar</h3>
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    <button type="button" id="btnMbZoomOut" class="btn btn-outline btn-sm">&minus; Perkecil</button>
+                    <span id="mbZoomPct" class="status-pill">100%</span>
+                    <button type="button" id="btnMbZoomIn" class="btn btn-outline btn-sm">+ Perbesar</button>
+                    <button type="button" id="btnMbZoomReset" class="btn btn-outline btn-sm">Reset</button>
+                    <button type="button" id="btnCloseMbZoom" class="btn btn-outline btn-sm">&times; Tutup</button>
+                </div>
+            </div>
+            <div class="modal-body mb-zoom-stage" id="mbZoomStage">
+                <img id="mbZoomImg" src="" alt="Pratinjau Manual Book">
+            </div>
+            <div class="modal-foot" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <span id="mbZoomCaption" style="font-size:12px; color:#334155;"></span>
+            </div>
+        </div>
+    </div>
+
     <button type="button" id="btnBackToTop" class="btn-back-to-top no-print" title="Kembali ke Atas" aria-label="Kembali ke Atas">&#8593;</button>
 
-    <script src="assets/crypto-helper.js?v=20261210i"></script>
-    <script src="assets/sb_print_highlighter.js?v=20261210i"></script>
-    <script src="assets/portal-sync.js?v=20261210i"></script>
-    <script src="assets/portal-app.js?v=20261210i"></script>
+    <script src="assets/crypto-helper.js?v=20261211c"></script>
+    <script src="assets/sb_print_highlighter.js?v=20261211c"></script>
+    <script src="assets/portal-sync.js?v=20261211c"></script>
+    <script src="assets/portal-app.js?v=20261211f"></script></script></script></script></script>
 </body>
 </html>
