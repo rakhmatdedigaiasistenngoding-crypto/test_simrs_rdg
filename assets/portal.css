@@ -1040,3 +1040,35 @@ body.sb-penjelasan-hidden .penjelasan-row { display: none !important; }
     gap: 8px;
     flex-wrap: wrap;
 }
+.sb-modal-two-col {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+    margin-bottom: 12px;
+}
+@media (max-width: 680px) {
+    .sb-modal-two-col { grid-template-columns: minmax(0, 1fr); }
+    .modal-box { width: 98vw; max-width: 98vw; max-height: 92vh; }
+    .panel-card, .portal-doc-card, .dual-box, .pmt-card, .ss-policy-card {
+        min-width: 0;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+    }
+    .panel-card .badge, .portal-doc-card .badge, .ss-policy-card .badge {
+        white-space: normal;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+        max-width: 100%;
+        line-height: 1.35;
+        text-align: left;
+    }
+    .dual-grid { grid-template-columns: minmax(0, 1fr) !important; }
+    .dual-box { min-width: 0; }
+    .portal-doc-card code, .panel-card code, .panel-card pre {
+        overflow-wrap: anywhere;
+        word-break: break-word;
+        max-width: 100%;
+    }
+    .card-head { flex-wrap: wrap; gap: 6px; }
+}

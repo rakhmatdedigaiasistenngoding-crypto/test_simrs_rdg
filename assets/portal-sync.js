@@ -521,13 +521,14 @@
         listShareAnnotations(shareId, isOwner) {
             const sid = String(shareId || '').toUpperCase();
             if (!sid) return Promise.resolve([]);
-            if (this.mode === 'local_php') {
+            const isSelfPkg = sid.indexOf('PKG-') === 0;
+            if (!isSelfPkg && this.mode === 'local_php') {
                 return fetch('./local_api.php?action=ann_list&share_id=' + encodeURIComponent(sid) + (isOwner ? '&owner=1' : '') + '&_t=' + Date.now(), { cache: 'no-store' })
                     .then((r) => r.json())
                     .then((res) => (res && res.ok && Array.isArray(res.annotations)) ? res.annotations : [])
                     .catch(() => []);
             }
-            if (this.mode === 'apps_script') {
+            if (!isSelfPkg && this.mode === 'apps_script') {
                 const u = this.getEffectiveAppsScriptUrl();
                 return fetch(u + (u.includes('?') ? '&' : '?') + 'action=ann_list&share_id=' + encodeURIComponent(sid) + (isOwner ? '&owner=1' : '') + '&_t=' + Date.now(), { cache: 'no-store' })
                     .then((r) => r.json())
@@ -543,14 +544,15 @@
         }
 
         saveShareAnnotation(payload) {
-            if (this.mode === 'local_php') {
+            const isSelfPkg = String((payload && payload.share_id) || '').toUpperCase().indexOf('PKG-') === 0;
+            if (!isSelfPkg && this.mode === 'local_php') {
                 return fetch('./local_api.php?action=ann_save', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(Object.assign({ action: 'ann_save' }, payload))
                 }).then((r) => r.json());
             }
-            if (this.mode === 'apps_script') {
+            if (!isSelfPkg && this.mode === 'apps_script') {
                 return fetch(this.getEffectiveAppsScriptUrl(), {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -588,7 +590,8 @@
             const part = participant || (!isOwner ? getSavedParticipant() : { name: '', unit: '' });
             const pName = String(part.name || '').trim();
             const pUnit = String(part.unit || '').trim();
-            if (this.mode === 'local_php') {
+            const isSelfPkg = String(shareId || '').toUpperCase().indexOf('PKG-') === 0;
+            if (!isSelfPkg && this.mode === 'local_php') {
                 return fetch('./local_api.php?action=ann_delete', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -603,7 +606,7 @@
                     })
                 }).then((r) => r.json());
             }
-            if (this.mode === 'apps_script') {
+            if (!isSelfPkg && this.mode === 'apps_script') {
                 return fetch(this.getEffectiveAppsScriptUrl(), {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -630,7 +633,8 @@
             const part = participant || getSavedParticipant();
             const pName = String(part.name || '').trim();
             const pUnit = String(part.unit || '').trim();
-            if (this.mode === 'local_php') {
+            const isSelfPkg = String(shareId || '').toUpperCase().indexOf('PKG-') === 0;
+            if (!isSelfPkg && this.mode === 'local_php') {
                 return fetch('./local_api.php?action=ann_clear', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -644,7 +648,7 @@
                     })
                 }).then((r) => r.json());
             }
-            if (this.mode === 'apps_script') {
+            if (!isSelfPkg && this.mode === 'apps_script') {
                 return fetch(this.getEffectiveAppsScriptUrl(), {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain;charset=utf-8' },

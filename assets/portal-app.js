@@ -87,6 +87,32 @@
         return '';
     }
 
+    function parsePkgHashOrQuery() {
+        const hash = String(global.location.hash || '');
+        const mHash = hash.match(/pkg=([A-Za-z0-9_-]+)/i);
+        if (mHash) return mHash[1];
+        try {
+            const u = new URL(global.location.href);
+            const q = u.searchParams.get('pkg');
+            if (q) return q.trim();
+        } catch (e) {}
+        return '';
+    }
+
+    function hashShortId(str) {
+        let h1 = 0x811c9dc5;
+        let h2 = 0x9e3779b9;
+        const s = String(str || '');
+        for (let i = 0; i < s.length; i++) {
+            const c = s.charCodeAt(i);
+            h1 ^= c;
+            h1 = Math.imul(h1, 0x01000193) >>> 0;
+            h2 ^= (c + ((i + 1) * 17));
+            h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+        }
+        return (h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(4, '0')).toUpperCase().slice(0, 10);
+    }
+
     function showGateAlert(msg, isInfo) {
         const el = $('gateAlert');
         if (!el) return;
@@ -400,10 +426,17 @@
             .then(() => {
                 $('gateBackendStatus').textContent = 'Backend: ' + STATE.backend.mode;
                 const shareId = parseShareHashOrQuery();
+                const pkgTok = parsePkgHashOrQuery();
                 if (shareId) {
                     $('gateBadge').textContent = 'Paket Share Rapat (' + shareId + ')';
                     $('gateTitle').textContent = 'Portal Kolaborasi & Konfirmasi SIMRS RSJD';
                     $('gateSubtitle').textContent = 'Masukkan Nama, Bagian/Unit Kerja, serta PIN 6 digit untuk membaca, menandai stabilo, dan menulis catatan rapat.';
+                    $('gateSwitchBack').classList.remove('hidden');
+                    showParticipantGateFields(true);
+                } else if (pkgTok) {
+                    $('gateBadge').textContent = 'Paket Mandiri Terenkripsi (#pkg)';
+                    $('gateTitle').textContent = 'Portal Kolaborasi & Konfirmasi SIMRS RSJD';
+                    $('gateSubtitle').textContent = 'Tautan mandiri terenkripsi AES-256-GCM (tanpa server / 0x push). Masukkan Nama, Bagian/Unit Kerja, serta PIN 6 digit untuk membuka.';
                     $('gateSwitchBack').classList.remove('hidden');
                     showParticipantGateFields(true);
                 }
@@ -416,11 +449,12 @@
             if (!pin) return;
 
             const shareId = parseShareHashOrQuery();
+            const pkgTok = parsePkgHashOrQuery();
             const partBoxVisible = $('gateParticipantFields') && !$('gateParticipantFields').classList.contains('hidden');
             const pName = String($('participantNameInput') ? $('participantNameInput').value : '').trim();
             const pUnit = String($('participantUnitInput') ? $('participantUnitInput').value : '').trim();
 
-            if (shareId) {
+            if (shareId || pkgTok) {
                 if (!pName || !pUnit) {
                     showGateAlert('Mohon lengkapi Nama dan Bagian/Unit Kerja Anda terlebih dahulu.');
                     return;
@@ -434,6 +468,13 @@
 
             if (shareId) {
                 unlockRecipientShare(shareId, null, pin).finally(() => {
+                    btn.disabled = false;
+                    btn.textContent = 'Buka Portal / Paket';
+                });
+                return;
+            }
+            if (pkgTok) {
+                unlockSelfPkgToken(pkgTok, pin).finally(() => {
                     btn.disabled = false;
                     btn.textContent = 'Buka Portal / Paket';
                 });
@@ -549,6 +590,32 @@
                 renderSidebar();
                 navigate('dashboard');
             });
+    }
+
+    function unlockSelfPkgToken(pkgTok, pinDecrypt) {
+        return Promise.resolve().then(() => {
+            if (!global.TestPortalCrypto || typeof global.TestPortalCrypto.decodeUrlTokenToEnvelope !== 'function') {
+                throw new Error('Pustaka dekripsi token belum siap.');
+            }
+            const env = global.TestPortalCrypto.decodeUrlTokenToEnvelope(pkgTok);
+            return global.TestPortalCrypto.decryptEnvelopeObj(env, pinDecrypt).then((pkg) => {
+                const sid = 'PKG-' + hashShortId(pkgTok);
+                const syntheticRow = {
+                    share_id: sid,
+                    menu_code: pkg.menu_code || 1,
+                    menu_key: pkg.menu_key || '',
+                    menu_label: pkg.menu_label || '',
+                    status: 'aktif',
+                    source: 'self_pkg'
+                };
+                return enterRecipientMode(pinDecrypt, syntheticRow, pkg);
+            });
+        }).catch((err) => {
+            const msg = (err && err.message && err.message.indexOf('Token paket') !== -1)
+                ? 'Tautan paket #pkg rusak atau terpotong (tidak lengkap).'
+                : 'PIN 6 digit tidak cocok dengan tautan paket terenkripsi ini.';
+            showGateAlert(msg);
+        });
     }
 
     function unlockRecipientShare(shareId, pinLookup, pinDecrypt) {
@@ -1741,28 +1808,79 @@
     // ---- MENU 9: Pengaturan Cloud Sync ----
     function renderSettingsMenu(area) {
         const curUrl = STATE.backend.getEffectiveAppsScriptUrl();
+        const hasToken = Boolean(STATE.master && STATE.master.meta && STATE.master.meta.sync_token);
         area.innerHTML =
             '<div class="panel-card">' +
                 '<h3 style="margin-top:0;">Mode Backend Saat Ini</h3>' +
                 '<div class="alert-info"><b>' + esc(STATE.backend.getModeLabel()) + '</b></div>' +
-                '<label style="display:block; font-weight:700; margin-bottom:5px;">URL Web App Google Apps Script (Untuk Stabilo, Catatan, &amp; Share Lintas Perangkat di GitHub Pages):</label>' +
+                '<label style="display:block; font-weight:700; margin-bottom:5px;">URL Web App Google Apps Script (Untuk Generate Share Online, SS Besar, &amp; Komentar Lintas Perangkat Tanpa Push):</label>' +
                 '<input type="url" id="appsScriptUrlInput" class="form-ctrl" style="width:100%; margin-bottom:10px;" placeholder="https://script.google.com/macros/s/.../exec" value="' + esc(curUrl) + '">' +
                 '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
                     '<button type="button" id="btnSaveAppsUrl" class="btn btn-primary">Simpan URL Apps Script</button>' +
-                    '<button type="button" id="btnTestShortenLive" class="btn btn-outline">Uji Layanan Penyingkat URL (Public GitHub Target)</button>' +
+                    '<button type="button" id="btnTestAppsScriptConn" class="btn btn-success">Uji Koneksi Apps Script</button>' +
+                    '<button type="button" id="btnTestShortenLive" class="btn btn-outline">Uji Layanan Penyingkat URL</button>' +
+                    (hasToken ? '<button type="button" id="btnCopySyncToken" class="btn btn-outline">Salin Sync Token</button>' : '') +
                 '</div>' +
                 '<div id="settingsTestOut" style="margin-top:12px;"></div>' +
                 '<hr style="margin:18px 0; border:none; border-top:1px solid #e2e8f0;">' +
-                '<h4>Cara Pembaruan Data Portal (0% AI)</h4>' +
-                '<p style="font-size:13px; color:#334155;">Setiap kali ada pertanyaan baru, temuan DevHub, keputusan ADR, laporan audit, atau modul UAT baru di <code>test_simrs_rdg_uat_registry.json</code>, jalankan perintah ini di terminal:</p>' +
+                '<h4 style="margin-top:0; color:#0f766e;">Cara 1: Panduan Pasang Google Apps Script (1 Kali Setup &mdash; 0&times; Push Selamanya)</h4>' +
+                '<ol style="font-size:13px; color:#334155; padding-left:20px; line-height:1.65;">' +
+                    '<li>Buka Google Sheets baru di akun Google Anda, lalu klik menu <b>Extensions &rarr; Apps Script</b>.</li>' +
+                    '<li>Salin seluruh isi skrip <code>ai_simrs/tools/test_simrs_rdg_sync_apps_script.gs</code> ke editor Apps Script.</li>' +
+                    '<li>Ganti baris <code>SYNC_TOKEN</code> dengan token pemilik (klik tombol <b>Salin Sync Token</b> di atas).</li>' +
+                    '<li>Klik <b>Deploy &rarr; New deployment &rarr; Web app</b> (Execute as: <b>Me</b>, Who has access: <b>Anyone</b>), lalu tempel URL <code>.../exec</code> ke kolom di atas &amp; ke <code>.test_simrs_rdg_secret.json</code> (lalu jalankan <code>sync_test_simrs_rdg.php --push</code> sekali saja).</li>' +
+                '</ol>' +
+                '<hr style="margin:18px 0; border:none; border-top:1px solid #e2e8f0;">' +
+                '<h4>Cara 2 (Tanpa Server): Link Mandiri <code>#pkg=...</code> Langsung di URL</h4>' +
+                '<p style="font-size:13px; color:#334155; margin-bottom:10px;">Untuk paket teks/item ringan (tanpa gambar SS Base64) atau Menu 6 SATUSEHAT, modal <b>Perpendek &amp; Bagikan WA</b> sudah menyediakan mode <b>Link Mandiri <code>#pkg=...</code></b> yang langsung jalan dari GitHub Pages <b>tanpa Apps Script &amp; tanpa git push</b>.</p>' +
+                '<h4>Cara Pembaruan Data Portal Lokal (0% AI)</h4>' +
+                '<p style="font-size:13px; color:#334155;">Setiap kali ada pembaruan konten di DevHub, jalankan perintah ini di terminal:</p>' +
                 '<pre style="background:#0f172a; color:#e2e8f0; padding:10px 12px; border-radius:6px; font-size:12px; overflow-x:auto;">C:\\xampp\\php\\php.exe C:\\xampp\\htdocs\\sim-rsj-new\\ai_simrs\\tools\\sync_test_simrs_rdg.php --no-push</pre>' +
             '</div>';
 
         $('btnSaveAppsUrl').addEventListener('click', () => {
             const val = $('appsScriptUrlInput').value.trim();
             STATE.backend.saveCustomAppsScriptUrl(val);
-            $('settingsTestOut').innerHTML = '<div class="alert-info">URL Apps Script disimpan ke browser ini. Untuk permanen lintas semua perangkat, tempel juga ke <code>ai_simrs/tools/.test_simrs_rdg_secret.json</code> lalu jalankan sync.</div>';
+            $('topSyncPill').textContent = 'Mode: ' + STATE.backend.mode;
+            $('sbBackendBadge').textContent = STATE.backend.getModeLabel();
+            $('settingsTestOut').innerHTML = '<div class="alert-info">URL Apps Script disimpan ke browser ini (' + esc(STATE.backend.mode) + '). Untuk permanen lintas semua HP/laptop, tempel juga ke <code>ai_simrs/tools/.test_simrs_rdg_secret.json</code> lalu sync --push 1 kali.</div>';
         });
+        if ($('btnTestAppsScriptConn')) {
+            $('btnTestAppsScriptConn').addEventListener('click', () => {
+                const ep = ($('appsScriptUrlInput').value || STATE.backend.getEffectiveAppsScriptUrl() || '').trim();
+                const out = $('settingsTestOut');
+                if (!ep) {
+                    out.innerHTML = '<div class="alert-err">Isi URL Web App Google Apps Script terlebih dahulu.</div>';
+                    return;
+                }
+                out.innerHTML = 'Menghubungi Web App Apps Script...';
+                fetch(ep + (ep.indexOf('?') === -1 ? '?' : '&') + 'action=ping&_t=' + Date.now(), { cache: 'no-store' })
+                    .then((r) => r.json())
+                    .then((res) => {
+                        if (res && res.ok) {
+                            out.innerHTML = '<div class="alert-info"><b>TERHUBUNG!</b> Mode: <b>' + esc(res.mode || 'apps_script') + '</b> &bull; Waktu server WIB: ' + esc(res.time_wib || '-') + '</div>';
+                        } else {
+                            out.innerHTML = '<div class="alert-err">Respon tidak valid dari Apps Script: ' + esc(JSON.stringify(res)) + '</div>';
+                        }
+                    })
+                    .catch((err) => {
+                        out.innerHTML = '<div class="alert-err">Gagal terhubung ke Apps Script (pastikan Web App di-deploy dengan akses <b>Anyone</b>): ' + esc(err && err.message ? err.message : String(err)) + '</div>';
+                    });
+            });
+        }
+        if ($('btnCopySyncToken')) {
+            $('btnCopySyncToken').addEventListener('click', () => {
+                const tok = (STATE.master && STATE.master.meta && STATE.master.meta.sync_token) || '';
+                if (!tok) return;
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(tok).then(() => {
+                        $('settingsTestOut').innerHTML = '<div class="alert-info">Sync Token disalin ke clipboard. Tempel ke variabel <code>SYNC_TOKEN</code> di editor Google Apps Script Anda.</div>';
+                    });
+                } else {
+                    prompt('Salin Sync Token pemilik:', tok);
+                }
+            });
+        }
         $('btnTestShortenLive').addEventListener('click', () => {
             const out = $('settingsTestOut');
             out.innerHTML = 'Menguji penyingkat URL publik...';
@@ -1847,8 +1965,10 @@
                 preChecked.add(list[0].id); // Default modul teratas (simrs-satusehat)
             }
 
+            const curMode = (STATE.backend && STATE.backend.mode) || 'local_storage';
+            const defSelfPkg = (curMode === 'local_storage');
             body.innerHTML =
-                '<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">' +
+                '<div class="sb-modal-two-col">' +
                     '<div><label style="display:block; font-weight:700; margin-bottom:4px;">1. Pilih Menu yang Dibagikan (Digit 1 PIN):</label>' +
                         '<select id="sbMenuCodeSel" class="form-ctrl" style="width:100%;">' +
                             Object.keys(MENU_DEFS).map((c) => '<option value="' + c + '"' + (Number(c) === curMenuCode ? ' selected' : '') + '>' + c + ' — ' + esc(MENU_DEFS[c].label) + '</option>').join('') +
@@ -1875,25 +1995,42 @@
                         }).join('') +
                     '</div>' +
                 '</div>' +
+                '<div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:6px; padding:9px 10px; font-size:12px; margin-bottom:10px;">' +
+                    '<b style="color:#0369a1; display:block; margin-bottom:4px;">4. Cara Pengiriman Link Share (Online Tanpa Push vs Backend):</b>' +
+                    '<label style="display:block; cursor:pointer; margin-bottom:3px;">' +
+                        '<input type="radio" name="sbDeliveryMode" value="server"' + (!defSelfPkg ? ' checked' : '') + (curMode === 'local_storage' ? ' disabled' : '') + '> ' +
+                        (curMode === 'apps_script'
+                            ? '<b>Mode Cloud Apps Script (<code>#share=</code>)</b> &mdash; Tersimpan di Google Sheets (0&times; push, dukung Gambar SS, Cabut Link, &amp; Komentar Lintas HP)'
+                            : (curMode === 'local_php'
+                                ? '<b>Mode Vault Lokal &amp; GitHub (<code>#share=</code>)</b> &mdash; Tersimpan di DB Lokal + <code>data/shares/*.enc</code> (mendukung Gambar SS &amp; Cabut Link; klik Push 1&times; agar aktif online)'
+                                : '<span style="color:#64748b;"><b>Mode Server / Apps Script (<code>#share=</code>)</b> &mdash; Tidak aktif di web statis karena URL Apps Script belum dipasang.</span>')) +
+                    '</label>' +
+                    '<label style="display:block; cursor:pointer;">' +
+                        '<input type="radio" name="sbDeliveryMode" value="self_pkg"' + (defSelfPkg ? ' checked' : '') + '> ' +
+                        '<b>Mode Link Mandiri di URL (<code>#pkg=...</code> &bull; Tanpa Server &amp; 0&times; Push)</b> &mdash; Paket terenkripsi langsung ditempel di URL. Cocok untuk Generate langsung online di HP/web (disarankan hapus centang Gambar SS untuk Menu 1&ndash;4).' +
+                    '</label>' +
+                '</div>' +
                 (curMenuCode === 1 || curMenuCode === 7
                     ? '<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:10px; font-size:12.5px; display:flex; flex-direction:column; gap:6px;">' +
                         '<div><b>Opsi Konfirmasi RS &amp; Tampilan:</b> &nbsp; ' +
                         'Lampiran KRS-09: <select id="sbOptLamp" class="form-ctrl" style="padding:3px 6px;"><option value="ringkas">Ringkas</option><option value="lengkap">Lengkap (0 PII)</option><option value="off">Tanpa Lampiran</option></select> &nbsp; ' +
                         'Audiens: <select id="sbOptAud" class="form-ctrl" style="padding:3px 6px;"><option value="all">Semua (Manajemen + IT)</option><option value="nonteknis">Khusus Manajemen (Non-Teknis)</option><option value="teknis">Khusus Tim IT (Teknis)</option></select></div>' +
-                        '<div><label><input type="checkbox" id="sbOptSs" checked> Sertakan Gambar SS</label> &nbsp; ' +
+                        '<div><label><input type="checkbox" id="sbOptSs"' + (defSelfPkg ? '' : ' checked') + '> Sertakan Gambar SS</label> &nbsp; ' +
                         '<label><input type="checkbox" id="sbOptHl" checked> Sertakan Stabilo &amp; Catatan Pemilik</label></div>' +
+                        '<div id="sbPkgSsHint" class="hidden" style="font-size:11.5px; color:#b45309;">Tip Mode <code>#pkg=</code>: Hapus centang Gambar SS bila memilih banyak item agar panjang URL tetap aman dikirim &amp; disingkat.</div>' +
                         '<div><label style="font-weight:700; color:#0f766e;"><input type="checkbox" id="sbOptAllowAnn" checked> Izinkan Peserta Rapat Menstabilo &amp; Menambah Catatan / Komentar (Wajib Nama &amp; Unit Kerja)</label></div></div>'
                     : '<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:10px; font-size:12.5px; display:flex; flex-direction:column; gap:6px;">' +
                         (curMenuCode === 6
                             ? '<div style="background:#ecfdf5; border:1px solid #86efac; border-radius:5px; padding:7px 9px;">' +
                                 '<b style="color:#065f46; display:block; margin-bottom:4px;">Opsi Keamanan Link Web SATUSEHAT / UAT:</b>' +
-                                '<label style="margin-right:14px; cursor:pointer; display:block; margin-bottom:3px;"><input type="radio" name="sbPinMode" value="pin" checked> <b>Paket Share Terenkripsi Portal Terpadu (#share + PIN 6 Digit)</b> (Komentar Rapat &amp; Buka Otomatis Iframe)</label>' +
+                                '<label style="margin-right:14px; cursor:pointer; display:block; margin-bottom:3px;"><input type="radio" name="sbPinMode" value="pin" checked> <b>Paket Share Terenkripsi Portal Terpadu (+ PIN 6 Digit)</b> (Komentar Rapat &amp; Buka Otomatis Iframe)</label>' +
                                 '<label style="cursor:pointer; display:block;"><input type="radio" name="sbPinMode" value="no_pin"> <b>Gunakan 1 URL Sama <code>simrs-satusehat</code></b> (Saat ini: <b>' + (STATE.satusehatPolicy && STATE.satusehatPolicy.require_pin ? 'Wajib PIN AES-256-GCM' : 'Tanpa PIN') + '</b> &mdash; ikuti pengaturan PIN Menu 6)</label>' +
                               '</div>'
                             : '') +
                         '<div>Audiens: <select id="sbOptAud" class="form-ctrl" style="padding:3px 6px;"><option value="all">Semua (Manajemen + IT)</option><option value="nonteknis">Khusus Manajemen (Non-Teknis)</option><option value="teknis">Khusus Tim IT (Teknis)</option></select> &nbsp; ' +
-                        '<label><input type="checkbox" id="sbOptSs" checked> Sertakan Gambar SS</label> &nbsp; ' +
+                        '<label><input type="checkbox" id="sbOptSs"' + (defSelfPkg && curMenuCode !== 6 ? '' : ' checked') + '> Sertakan Gambar SS</label> &nbsp; ' +
                         '<label><input type="checkbox" id="sbOptHl" checked> Sertakan Stabilo &amp; Catatan Pemilik</label></div>' +
+                        '<div id="sbPkgSsHint" class="hidden" style="font-size:11.5px; color:#b45309;">Tip Mode <code>#pkg=</code>: Hapus centang Gambar SS bila memilih banyak item agar ukuran paket tetap muat di URL.</div>' +
                         '<div><label style="font-weight:700; color:#0f766e;"><input type="checkbox" id="sbOptAllowAnn" checked> Izinkan Peserta Rapat Menstabilo &amp; Menambah Catatan / Komentar (Wajib Nama &amp; Unit Kerja)</label></div></div>');
 
             foot.innerHTML =
@@ -1923,6 +2060,14 @@
                 }
             });
 
+            const syncPkgHint = () => {
+                const delivEl = body.querySelector('input[name="sbDeliveryMode"]:checked');
+                const hintEl = $('sbPkgSsHint');
+                if (hintEl) hintEl.classList.toggle('hidden', !(delivEl && delivEl.value === 'self_pkg'));
+            };
+            body.querySelectorAll('input[name="sbDeliveryMode"]').forEach((r) => r.addEventListener('change', syncPkgHint));
+            syncPkgHint();
+
             $('sbGenerateBtn').addEventListener('click', () => generateEncryptedShare(curMenuCode, nextPinCache));
         };
 
@@ -1949,6 +2094,8 @@
         const optAud = $('sbOptAud') ? $('sbOptAud').value : 'all';
         const pinModeEl = body.querySelector('input[name="sbPinMode"]:checked');
         const optPinMode = pinModeEl ? pinModeEl.value : 'pin';
+        const delivEl = body.querySelector('input[name="sbDeliveryMode"]:checked');
+        const deliveryMode = delivEl ? delivEl.value : 'server';
 
         const chosen = checked.map((cb) => ({
             cat: cb.getAttribute('data-cat'),
@@ -2059,8 +2206,22 @@
                     share_id: pinInfo.share_id,
                     menu_code: menuCode
                 }).then((env) => {
-                    const localTargetUrl = getPortalBaseUrl(false) + '#share=' + pinInfo.share_id;
-                    const onlineTargetUrl = getPortalBaseUrl(true) + '#share=' + pinInfo.share_id;
+                    const isNoPinDirect = Boolean(pkg && pkg.options && pkg.options.pin_mode === 'no_pin' && Array.isArray(pkg.uat_modules) && pkg.uat_modules.length === 1);
+                    const isSelfPkg = !isNoPinDirect && (deliveryMode === 'self_pkg');
+                    let localTargetUrl = getPortalBaseUrl(false) + '#share=' + pinInfo.share_id;
+                    let onlineTargetUrl = getPortalBaseUrl(true) + '#share=' + pinInfo.share_id;
+                    let selfPkgLen = 0;
+
+                    if (isSelfPkg) {
+                        const pkgTok = global.TestPortalCrypto.encodeEnvelopeToUrlToken(env);
+                        selfPkgLen = pkgTok.length;
+                        if (selfPkgLen > 16000) {
+                            throw new Error('Ukuran paket terenkripsi (' + Math.round(selfPkgLen / 1024 * 10) / 10 + ' KB) terlalu besar untuk URL mandiri #pkg=. Hapus centang "Sertakan Gambar SS", kurangi item, atau gunakan Google Apps Script / Vault Push.');
+                        }
+                        localTargetUrl = getPortalBaseUrl(false) + '#pkg=' + pkgTok;
+                        onlineTargetUrl = getPortalBaseUrl(true) + '#pkg=' + pkgTok;
+                    }
+
                     const saveReq = {
                         share_id: pinInfo.share_id,
                         share_pin: pinInfo.pin,
@@ -2073,17 +2234,22 @@
                         recipient_label: recipient,
                         selected_items: chosen,
                         item_count: chosen.length,
-                        share_options: pkg.options,
-                        target_url: localTargetUrl,
+                        share_options: Object.assign({}, pkg.options, { delivery_mode: isSelfPkg ? 'self_pkg' : deliveryMode }),
+                        target_url: isSelfPkg ? ('#pkg=MANDIRI-' + pinInfo.share_id) : localTargetUrl,
                         short_url: '',
                         custom_slug: pinInfo.default_alias || '',
                         encrypted_envelope: JSON.stringify(env)
                     };
+                    if (isSelfPkg && STATE.backend && STATE.backend.mode === 'local_storage') {
+                        return STATE.backend.createShare(saveReq).then(() => {
+                            renderShareResultStep(pinInfo, saveReq, localTargetUrl, onlineTargetUrl, chosen, pkg, { isSelfPkg: true, selfPkgLen: selfPkgLen });
+                        });
+                    }
                     return STATE.backend.createShare(saveReq).then((saveRes) => {
                         if (!saveRes || !saveRes.ok) {
                             throw new Error((saveRes && saveRes.error) || 'Gagal menyimpan paket share.');
                         }
-                        renderShareResultStep(pinInfo, saveReq, localTargetUrl, onlineTargetUrl, chosen, pkg);
+                        renderShareResultStep(pinInfo, saveReq, localTargetUrl, onlineTargetUrl, chosen, pkg, { isSelfPkg: isSelfPkg, selfPkgLen: selfPkgLen });
                     });
                 });
             });
@@ -2094,9 +2260,11 @@
         });
     }
 
-    function renderShareResultStep(pinInfo, saveReq, localTargetUrl, onlineTargetUrl, chosen, pkg) {
+    function renderShareResultStep(pinInfo, saveReq, localTargetUrl, onlineTargetUrl, chosen, pkg, extraMeta) {
         const body = $('shareModalBody');
         const foot = $('shareModalFoot');
+        const isSelfPkg = Boolean((extraMeta && extraMeta.isSelfPkg) || (localTargetUrl && localTargetUrl.indexOf('#pkg=') !== -1));
+        const selfPkgLen = (extraMeta && extraMeta.selfPkgLen) || 0;
         const isNoPinDirect = Boolean(pkg && pkg.options && pkg.options.pin_mode === 'no_pin' && Array.isArray(pkg.uat_modules) && pkg.uat_modules.length === 1);
         const directMod = isNoPinDirect ? pkg.uat_modules[0] : null;
         const isDirectSatusehatPin = Boolean(isNoPinDirect && directMod && directMod.id === 'simrs-satusehat' && STATE.satusehatPolicy && STATE.satusehatPolicy.require_pin);
@@ -2155,9 +2323,13 @@
                             : '<div style="font-size:12px; color:#0369a1; font-weight:700;">MODE 1-URL SAAT INI TANPA PIN (TERCATAT DI LOG DISTRIBUSI)</div>' +
                               '<div class="pin-hero" style="font-size:20px; letter-spacing:1px;">TANPA PIN (0 PII)</div>' +
                               '<div style="font-size:12px; color:#475569;">ID Log: <b>' + esc(pinInfo.share_id) + '</b> &bull; Tautan mengarah langsung ke <code>' + esc(directMod.id) + '</code> (jika nanti diatur Wajib PIN di Menu 6, URL yang sama otomatis terkunci)</div>')
-                        : '<div style="font-size:12px; color:#166534; font-weight:700;">PAKET SHARE TERENKRIPSI &amp; TERCATAT DI LOG</div>' +
-                          '<div class="pin-hero">' + esc(pinInfo.pin) + '</div>' +
-                          '<div style="font-size:12px; color:#475569;">Token URL: <code>' + esc(pinInfo.share_id) + '</code> (Acak non-PIN) &bull; Digit 1: Menu ' + esc(pinInfo.menu_code) + ' &bull; Tgl: ' + esc(pinInfo.pin.slice(1, 5)) + ' &bull; #' + esc(pinInfo.seq_no) + '</div>') +
+                        : (isSelfPkg
+                            ? '<div style="font-size:12px; color:#0f766e; font-weight:700;">LINK MANDIRI TERENKRIPSI #pkg= (LANGSUNG JALAN ONLINE &bull; 0&times; PUSH &bull; TANPA SERVER)</div>' +
+                              '<div class="pin-hero">' + esc(pinInfo.pin) + '</div>' +
+                              '<div style="font-size:12px; color:#475569;">Ukuran Token URL: <b>' + esc(selfPkgLen || activeUrl.length) + ' karakter</b> (Terpisah dari PIN) &bull; Langsung bisa dibuka di HP/perangkat mana saja tanpa push!</div>'
+                            : '<div style="font-size:12px; color:#166534; font-weight:700;">PAKET SHARE TERENKRIPSI &amp; TERCATAT DI LOG</div>' +
+                              '<div class="pin-hero">' + esc(pinInfo.pin) + '</div>' +
+                              '<div style="font-size:12px; color:#475569;">Token URL: <code>' + esc(pinInfo.share_id) + '</code> (Acak non-PIN) &bull; Digit 1: Menu ' + esc(pinInfo.menu_code) + ' &bull; Tgl: ' + esc(pinInfo.pin.slice(1, 5)) + ' &bull; #' + esc(pinInfo.seq_no) + '</div>')) +
                 '</div>' +
                 '<div class="panel-card" style="background:#f8fafc; margin-bottom:12px;">' +
                     '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">' +
@@ -2185,7 +2357,7 @@
                         '</span>' +
                     '</div>' +
                 '</div>' +
-                (isLocalEnv() && STATE.backend && STATE.backend.mode === 'local_php' && !isNoPinDirect
+                (isLocalEnv() && STATE.backend && STATE.backend.mode === 'local_php' && !isNoPinDirect && !isSelfPkg
                     ? '<div class="panel-card" style="background:#ecfdf5; border:1px solid #86efac; margin-bottom:10px; padding:9px 12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
                         '<div style="font-size:12px; color:#065f46;"><b>Agar link GitHub Pages di atas langsung bisa dibuka dari HP/perangkat lain:</b> berkas <code>data/shares/' + esc(pinInfo.share_id) + '.enc</code> sudah dibuat lokal, klik Push agar ikut terbit ke GitHub Pages.</div>' +
                         '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +

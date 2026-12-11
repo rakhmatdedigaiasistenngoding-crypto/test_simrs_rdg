@@ -119,9 +119,53 @@
         });
     }
 
+    function encodeEnvelopeToUrlToken(env) {
+        if (!env || !env.salt || !env.iv || !env.ct) {
+            throw new Error('Amplop terenkripsi tidak lengkap.');
+        }
+        const compact = {
+            v: Number(env.v || 1),
+            i: Number(env.iter || 150000),
+            e: env.enc || 'gzip',
+            s: env.salt,
+            n: env.iv,
+            c: env.ct
+        };
+        if (env.meta_hint && env.meta_hint.share_id) compact.id = String(env.meta_hint.share_id);
+        if (env.meta_hint && env.meta_hint.menu_code) compact.m = Number(env.meta_hint.menu_code);
+        const rawBytes = new TextEncoder().encode(JSON.stringify(compact));
+        return bytesToB64(rawBytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function decodeUrlTokenToEnvelope(token) {
+        let b64 = String(token || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4 !== 0) b64 += '=';
+        const jsonStr = new TextDecoder('utf-8').decode(b64ToBytes(b64));
+        const obj = JSON.parse(jsonStr);
+        if (!obj || !obj.s || !obj.n || !obj.c) {
+            throw new Error('Token paket #pkg tidak valid.');
+        }
+        return {
+            v: Number(obj.v || 1),
+            kdf: 'PBKDF2-SHA256',
+            iter: Number(obj.i || 150000),
+            alg: 'AES-256-GCM',
+            enc: obj.e || 'gzip',
+            salt: obj.s,
+            iv: obj.n,
+            ct: obj.c,
+            meta_hint: {
+                share_id: obj.id || 'PKG-URL',
+                menu_code: obj.m || 1
+            }
+        };
+    }
+
     global.TestPortalCrypto = {
         decryptEnvelopeObj: decryptEnvelopeObj,
         decryptEncFile: decryptEncFile,
-        encryptJsonToEnvelope: encryptJsonToEnvelope
+        encryptJsonToEnvelope: encryptJsonToEnvelope,
+        encodeEnvelopeToUrlToken: encodeEnvelopeToUrlToken,
+        decodeUrlTokenToEnvelope: decodeUrlTokenToEnvelope
     };
 })(window);
